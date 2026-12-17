@@ -939,6 +939,37 @@
     }
     body.tv-mode .tv-exit-bar { display: flex; }
 
+    .br-track { display: flex; align-items: stretch; gap: 26px; overflow-x: auto; padding: 4px 4px 12px; }
+    .br-col { position: relative; flex: 0 0 196px; display: flex; flex-direction: column; }
+    .br-col:not(:last-child)::after { content: '›'; position: absolute; right: -19px; top: 50%; font-size: 24px; line-height: 1; color: var(--ink-subtle); }
+    .br-head { border-radius: 8px; padding: 6px 10px; background: var(--surface-alt); border: 1px solid var(--border); font-size: 13px; font-weight: 800; }
+    .br-head .muted { font-weight: 600; font-size: 11px; }
+    .br-col.now .br-head { background: var(--navy); color: #fff; border-color: var(--navy); }
+    .br-col.now .br-head .muted { color: var(--lime-bright); }
+    .br-col.final .br-head { background: var(--gold-bg); border-color: var(--gold-border); }
+    .br-games { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 8px; padding-top: 8px; }
+    .br-game { border: 1px solid var(--border); border-left: 4px solid var(--teal); border-radius: 8px; background: var(--surface); font-size: 12px; overflow: hidden; }
+    .br-game.gold { border-left-color: var(--gold); }
+    .br-game.silver { border-left-color: #64748b; }
+    .br-game.crossover { border-left-color: #7c3aed; }
+    .br-game.todo { border-style: dashed; border-left-style: solid; background: transparent; }
+    .br-game.voided { opacity: 0.5; }
+    .br-tag { padding: 4px 8px 0; font-size: 11px; font-weight: 700; color: var(--ink-subtle); }
+    .br-team { display: flex; justify-content: space-between; gap: 6px; padding: 4px 8px; }
+    .br-team + .br-team { border-top: 1px solid var(--border); }
+    .br-team.win { font-weight: 800; background: var(--lime-bg); }
+    .trend-up { color: #15803d; font-weight: 700; white-space: nowrap; }
+    .trend-down { color: #b91c1c; font-weight: 700; white-space: nowrap; }
+    .cut-row td { border-top: 2px dashed var(--gold) !important; }
+    .spark { display: block; margin-left: auto; }
+    #bracketStats > .card { min-width: 0; }
+    #bracketStats td { white-space: nowrap; }
+    @media (max-width: 520px) {
+      #bracketStats th, #bracketStats td { padding-left: 3px; padding-right: 3px; font-size: 12px; }
+      #bracketStats th { font-size: 10px; }
+      #bracketStats th:last-child, #bracketStats td:last-child { display: none; }
+    }
+
     .match-card.voided .team-row { opacity: 0.45; }
     .match-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
     .match-alert { margin: 8px 0 0; padding: 8px 10px; font-size: 12px; }
@@ -1016,6 +1047,7 @@
         <nav class="desktop-nav" aria-label="Main navigation">
           <button data-tab="setup" class="active">Setup</button>
           <button data-tab="play">Courts</button>
+          <button data-tab="bracket">Bracket</button>
           <button data-tab="standings">Standings</button>
           <button data-tab="players">Players</button>
           <button data-tab="share">Share</button>
@@ -1108,7 +1140,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">2. Courts, Timer &amp; Hybrid Scoring</h2>
-              <p class="card-sub">Auto-calculates round time &amp; target score for your reservation.</p>
+              <p class="card-sub">Set your court time and how games end.</p>
             </div>
           </div>
 
@@ -1139,6 +1171,16 @@
             </div>
           </div>
 
+          <div class="field">
+            <label for="cfgGameMode">How Does a Game End?</label>
+            <select id="cfgGameMode" class="select">
+              <option value="timed">When time runs out (any score)</option>
+              <option value="winby2">At the target score, win by 2</option>
+              <option value="hard">Hard stop at the target score</option>
+            </select>
+            <div class="muted" id="gameModeNote" style="margin-top:6px;"></div>
+          </div>
+
           <div class="grid-3" style="margin-bottom:12px;">
             <div class="field" style="margin-bottom:0;">
               <label for="cfgRoundMinutes">Game Timer (min)</label>
@@ -1156,8 +1198,8 @@
                 <button type="button" data-step="cfgSeedingRounds" data-delta="1">+</button>
               </div>
             </div>
-            <div class="field" style="margin-bottom:0;">
-              <label for="cfgTargetScore">Suggested Cap</label>
+            <div class="field" id="targetScoreField" style="margin-bottom:0;">
+              <label for="cfgTargetScore">Game To</label>
               <div class="stepper">
                 <button type="button" data-step="cfgTargetScore" data-delta="-2">−</button>
                 <input type="number" id="cfgTargetScore" value="11" min="7" max="21" />
@@ -1221,7 +1263,7 @@
           </div>
 
           <div style="margin-top:8px;">
-            <button class="btn btn-outline btn-sm" id="btnAutoCalc" type="button">✨ Auto-Optimize Time &amp; Score</button>
+            <button class="btn btn-outline btn-sm" id="btnAutoCalc" type="button">✨ Auto-Optimize Game Time</button>
           </div>
         </div>
       </div>
@@ -1312,6 +1354,21 @@
     </section>
 
     <!-- ==================== VIEW 3: STANDINGS ==================== -->
+    <section id="view-bracket" class="view">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Event Bracket</h2>
+            <p class="card-sub" id="bracketSub"></p>
+          </div>
+          <button class="btn btn-outline btn-sm" id="btnEnterTvBracket" type="button">📺 Big-Screen View</button>
+        </div>
+        <div id="bracketClock" style="font-size:14px; margin-bottom:10px;"></div>
+        <div class="br-track" id="bracketTrack" tabindex="0" aria-label="Rounds from start to Final 4"></div>
+      </div>
+      <div id="bracketStats" class="grid-2"></div>
+    </section>
+
     <section id="view-standings" class="view">
       <!-- Two Measured Outcomes Banner -->
       <div id="championsPodium" class="podium-grid hidden"></div>
@@ -1481,6 +1538,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="3" y1="12" x2="21" y2="12"/></svg>
       <span>Courts</span>
     </button>
+    <button class="bnav-btn" data-tab="bracket">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h6v6H3"/><path d="M3 17h6v-6"/><path d="M9 11h6"/><path d="M15 7h6v8h-6z"/></svg>
+      <span>Bracket</span>
+    </button>
     <button class="bnav-btn" data-tab="standings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v6a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v2a3 3 0 0 0 3 3"/><path d="M17 6h3v2a3 3 0 0 1-3 3"/></svg>
       <span>Standings</span>
@@ -1512,7 +1573,7 @@
     'use strict';
 
     // Semantic version: major.minor.patch (breaking change . new feature . fix)
-    const APP_VERSION = '1.0.0';
+    const APP_VERSION = '1.1.0';
     document.querySelectorAll('[data-app-version]').forEach(el => { el.textContent = 'v' + APP_VERSION; });
 
     const STORAGE_KEY = 'pb_scramble_v1';
@@ -1537,6 +1598,7 @@
           changeoverMinutes: 2,
           roundMinutes: 12,
           seedingRounds: 2,
+          gameMode: 'winby2', // 'timed' | 'winby2' | 'hard'
           targetScore: 11,
           winBonus: 3,
           spreadCap: 7,
@@ -1675,6 +1737,7 @@
           m.scoreA = cur.scoreA;
           m.scoreB = cur.scoreB;
           m.scoreOk = cur.scoreOk;
+          m.rule = cur.rule;
         }
       }));
       const lost = countScored(state.rounds) - countScored(prev.rounds);
@@ -1688,7 +1751,7 @@
         undoStack.pop();
         saveUndo();
         saveState();
-        if (roundsChanged) restoreTimer(step.clock);
+        if (roundsChanged || step.label === 'finish event') restoreTimer(step.clock);
         renderAll();
         if (state.status === 'setup') switchTab('setup');
         showToast('Undone: ' + step.label);
@@ -1715,12 +1778,42 @@
       return !m.voided && m.scoreA !== '' && m.scoreB !== '' && m.scoreA !== null && m.scoreB !== null;
     }
 
-    // Catch likely typos: far past the score cap, or 0-0
-    function scoreNeedsCheck(m) {
-      if (!hasFullScore(m)) return false;
+    // How games end. The round timer still stops play in every mode, so short scores and ties are fine.
+    function currentRule() {
+      return { mode: state.config.gameMode || 'winby2', target: Number(state.config.targetScore) || 11 };
+    }
+
+    function ruleLabel() {
+      const { mode, target } = currentRule();
+      if (mode === 'timed') return 'play till time';
+      return mode === 'hard' ? `hard ${target}` : `to ${target}, win by 2`;
+    }
+
+    // Highest score the + button allows
+    function scoreLimit(otherScore) {
+      const { mode, target } = currentRule();
+      if (mode === 'timed') return 99;
+      return mode === 'hard' ? target : Math.max(target, (Number(otherScore) || 0) + 2);
+    }
+
+    // Why a finished score looks wrong, or '' if it's fine. Uses the rule in force when it was entered.
+    function scoreProblem(m) {
+      if (!hasFullScore(m) || !m.rule) return '';
       const a = Number(m.scoreA), b = Number(m.scoreB);
-      const odd = Math.max(a, b) > Number(state.config.targetScore) + 6 || (a === 0 && b === 0);
-      return odd && m.scoreOk !== `${a}-${b}`;
+      const { mode, target } = m.rule;
+      const top = Math.max(a, b);
+      if (m.scoreOk === `${a}-${b}`) return '';
+      if (top === 0) return 'Nobody scored.';
+      if (mode === 'timed') return top > 40 ? "That's a very high score." : '';
+      if (mode === 'hard') {
+        if (top > target) return `Games stop at ${target}.`;
+        return a === b && top === target ? `Only one team can reach ${target}.` : '';
+      }
+      return top > target && Math.abs(a - b) > 2 ? `Past ${target}, games end at a 2-point lead.` : '';
+    }
+
+    function scoreNeedsCheck(m) {
+      return scoreProblem(m) !== '';
     }
 
     function isGameDone(m) {
@@ -2187,7 +2280,8 @@
         byes
       });
       state.selectedRoundIndex = state.rounds.length - 1;
-      resetTimerForNewRound(roundIdx > 0 && state.config.changeoverMinutes > 0);
+      if (roundIdx > 0) startRoundClock();
+      else resetTimerForNewRound(false);
       saveState();
       return true;
     }
@@ -2269,7 +2363,7 @@
         byes: []
       });
       state.selectedRoundIndex = state.rounds.length - 1;
-      resetTimerForNewRound(state.config.changeoverMinutes > 0);
+      startRoundClock();
       saveState();
       switchTab('play');
       renderAll();
@@ -2296,15 +2390,13 @@
       const usableSlot = Math.floor(totalMin / idealTotalRounds) - changeover;
       const recRoundMin = clamp(usableSlot, 8, 15);
       state.config.roundMinutes = recRoundMin;
-      state.config.targetScore = recRoundMin <= 10 ? 11 : (recRoundMin >= 14 ? 15 : 11);
 
       // Update inputs
       document.getElementById('cfgRoundMinutes').value = state.config.roundMinutes;
       document.getElementById('cfgSeedingRounds').value = state.config.seedingRounds;
-      document.getElementById('cfgTargetScore').value = state.config.targetScore;
       saveState();
       renderSetup();
-      showToast(`Optimized: ${recRoundMin}m games (cap ${state.config.targetScore}) for ${totalMin}m total.`);
+      showToast(`Optimized: ${recRoundMin}m games (${ruleLabel()}) for ${totalMin}m total.`);
     }
 
     // ==================== TIMER FUNCTIONS ====================
@@ -2403,13 +2495,27 @@
           timer.secondsLeft = (timer.phase === 'changeover' ? state.config.changeoverMinutes : state.config.roundMinutes) * 60;
           timer.warnedOneMin = false;
         }
-        setTimerLeft(timer.secondsLeft);
-        timer.running = true;
-        timer.intervalId = setInterval(syncTimer, 500);
-        keepScreenOn();
+        startClock();
         markStarted();
         saveState();
       }
+      renderTimer();
+    }
+
+    function startClock() {
+      pauseTimer();
+      setTimerLeft(timer.secondsLeft);
+      timer.running = true;
+      timer.intervalId = setInterval(syncTimer, 500);
+      keepScreenOn();
+    }
+
+    // Once play has begun the clock follows real time: each new round starts its own countdown
+    function startRoundClock() {
+      resetTimerForNewRound(state.config.changeoverMinutes > 0);
+      if (!state.startedAt) return;
+      getAudioCtx();
+      startClock();
       renderTimer();
     }
 
@@ -2447,42 +2553,89 @@
       keepScreenOn();
     });
 
-    // Court time left, and how many more rounds fit
-    function renderTimeBar() {
-      const bar = document.getElementById('timeBar');
-      const unknown = !state.startedAt && state.rounds.length > 1;
-      const show = state.rounds.length > 0 && state.status !== 'setup' && state.status !== 'completed' && !unknown;
-      bar.classList.toggle('hidden', !show);
-      if (!show) return;
-
+    // Regular rounds that fit the booked court time
+    function plannedRounds() {
       const c = state.config;
-      const left = c.totalMinutes - (state.startedAt ? (Date.now() - state.startedAt) / 60000 : 0);
+      const slots = Math.floor(c.totalMinutes / Math.max(1, c.roundMinutes + c.changeoverMinutes));
+      return Math.max(1, slots - (c.reserveFinal4 ? 1 : 0));
+    }
+
+    // Minutes the latest round still needs: what's on the clock, or none once every game is finished
+    function currentRoundMinutesLeft() {
       const latest = state.rounds[state.rounds.length - 1];
-      const current = latest.matches.every(isGameDone) ? 0
-        : timer.secondsLeft / 60 + (timer.phase === 'changeover' ? c.roundMinutes : 0);
+      if (!latest || latest.matches.every(isGameDone)) return 0;
+      return timer.secondsLeft / 60 + (timer.phase === 'changeover' ? state.config.roundMinutes : 0);
+    }
+
+    // Real time against the plan. Positive minutes = behind.
+    function scheduleStatus() {
+      const n = state.rounds.length;
+      if (!state.startedAt || n === 0 || state.status === 'completed' || state.rounds[n - 1].phase === 'final4') return null;
+      const c = state.config;
+      const projectedEnd = (Date.now() - state.startedAt) / 60000 + currentRoundMinutesLeft();
+      const plannedEnd = n * (c.roundMinutes + c.changeoverMinutes) - c.changeoverMinutes;
+      const off = Math.round(projectedEnd - plannedEnd);
+      if (Math.abs(off) < 2) return { text: 'On schedule', color: '' };
+      return off > 0 ? { text: `${off} min behind`, color: '#b45309' } : { text: `${-off} min ahead`, color: '#15803d' };
+    }
+
+    // Where the event stands in real time: court time left, rounds that still fit, and the plan in words
+    function scheduleOutlook() {
+      const c = state.config;
+      const n = state.rounds.length;
+      const latest = state.rounds[n - 1];
+      const planned = plannedRounds();
+      const left = c.totalMinutes - (state.startedAt ? (Date.now() - state.startedAt) / 60000 : 0);
+      const current = currentRoundMinutesLeft();
       const slot = c.roundMinutes + c.changeoverMinutes;
       const afterThis = left - current;
-      const rounds = Math.floor((afterThis - (c.reserveFinal4 ? slot : 0)) / slot + 1e-6);
+      const fit = Math.max(0, Math.floor((afterThis - (c.reserveFinal4 ? slot : 0)) / slot + 1e-6));
+      const finalFits = afterThis >= slot;
 
       let plan;
-      if (latest.phase === 'final4') plan = 'Final 4 in progress';
+      if (latest && latest.phase === 'final4') plan = 'Final 4 in progress';
+      else if (n === 0) plan = `${planned} round${planned === 1 ? '' : 's'} planned${c.reserveFinal4 ? ', then Final 4' : ''}`;
       else if (left <= 0) plan = 'Wrap up: finish scores and read out the standings';
-      else if (rounds >= 1) plan = `${rounds} more round${rounds === 1 ? '' : 's'} after this one${c.reserveFinal4 ? ', then Final 4' : ''}`;
-      else if (c.reserveFinal4 && afterThis >= slot) plan = 'Last regular round, then Final 4';
+      else if (n >= planned && fit >= 1) plan = `All ${planned} planned rounds are in. Time for ${fit} extra${c.reserveFinal4 ? ', or go to Final 4' : ''}`;
+      else if (fit >= 1) plan = `${fit} more round${fit === 1 ? '' : 's'} after this one${c.reserveFinal4 ? ', then Final 4' : ''}`;
+      else if (c.reserveFinal4 && finalFits) plan = 'Last regular round, then Final 4';
       else plan = c.reserveFinal4 ? 'Last round: no time for a Final 4, standings decide it' : 'Last round';
 
       const ends = state.startedAt
-        ? ` (ends ${new Date(state.startedAt + c.totalMinutes * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})`
+        ? ` (ends ${clockTime(state.startedAt + c.totalMinutes * 60000)})`
         : ' (clock starts with the first timer or score)';
       const time = left > 0 ? `${Math.ceil(left)} min left` : `${Math.ceil(-left)} min over`;
-      const html = `⏳ <strong>${time}</strong><span class="muted">${ends}</span><br><strong>${plan}</strong>`;
-      const el = document.getElementById('timeBarText');
-      if (el.dataset.html !== html) {
-        el.dataset.html = html;
-        el.innerHTML = html;
-      }
+      const sched = scheduleStatus();
+      const progress = n === 0 || latest.phase === 'final4' ? ''
+        : `Round ${n}${n > planned ? ` (${planned} planned)` : ` of ${planned}`}`
+          + (sched ? ` • <strong style="color:${sched.color || 'inherit'};">${sched.text}</strong>` : '') + '<br>';
+      return {
+        planned, fit, current, slot, finalFits,
+        html: `${progress}⏳ <strong>${time}</strong><span class="muted">${ends}</span><br><strong>${plan}</strong>`
+      };
     }
-    setInterval(renderTimeBar, 15000);
+
+    function clockTime(ms) {
+      return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    function renderTimeBar() {
+      const unknown = !state.startedAt && state.rounds.length > 1;
+      const show = state.rounds.length > 0 && state.status !== 'setup' && state.status !== 'completed' && !unknown;
+      const html = show || state.status === 'setup' ? scheduleOutlook().html : '';
+      document.getElementById('timeBar').classList.toggle('hidden', !show);
+      ['timeBarText', 'bracketClock'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el.dataset.html !== html) {
+          el.dataset.html = html;
+          el.innerHTML = html;
+        }
+      });
+    }
+    setInterval(() => {
+      renderTimer();
+      if (document.getElementById('view-bracket').classList.contains('active')) renderBracket();
+    }, 15000);
 
     function renderTimer() {
       saveTimer();
@@ -2509,9 +2662,12 @@
         phaseLabel.textContent = 'TIME EXPIRED — FINISH RALLY';
         ruleNote.textContent = 'Ties allowed • Enter final scores below';
       } else {
-        phaseLabel.textContent = 'MATCH PLAY (CAP ' + state.config.targetScore + ')';
+        phaseLabel.textContent = `MATCH PLAY (${ruleLabel().toUpperCase()})`;
         ruleNote.textContent = 'Ties allowed • Finish current rally at 0:00';
       }
+
+      const sched = scheduleStatus();
+      if (sched) ruleNote.textContent = sched.text + ' • ' + ruleNote.textContent;
 
       const btnToggle = document.getElementById('btnTimerToggle');
       btnToggle.textContent = timer.running ? '⏸ Pause' : '▶ Start';
@@ -2568,6 +2724,14 @@
       document.getElementById('cfgRoundMinutes').value = state.config.roundMinutes;
       document.getElementById('cfgSeedingRounds').value = state.config.seedingRounds;
       document.getElementById('cfgTargetScore').value = state.config.targetScore;
+      const rule = currentRule();
+      document.getElementById('cfgGameMode').value = rule.mode;
+      document.getElementById('targetScoreField').classList.toggle('hidden', rule.mode === 'timed');
+      document.getElementById('gameModeNote').textContent = rule.mode === 'timed'
+        ? 'Keep playing until the buzzer. The higher score wins, and ties are allowed.'
+        : (rule.mode === 'hard'
+          ? `First team to ${rule.target} wins, even by 1. If time runs out first, the score stands.`
+          : `First team to ${rule.target} with a 2-point lead wins. If time runs out first, the score stands.`);
       document.getElementById('cfgWinBonus').value = state.config.winBonus;
       document.getElementById('cfgSpreadCap').value = state.config.spreadCap;
       document.getElementById('cfgTwoBrackets').checked = state.config.twoBrackets;
@@ -2686,7 +2850,7 @@
         if (canSplitNow) {
           actionHtml += `<button type="button" class="btn btn-gold btn-sm" id="btnSplitNowInline">Split Gold/Silver →</button>`;
         } else {
-          actionHtml += `<button type="button" class="btn btn-lime btn-sm" id="btnGenNextRound" ${allScored ? '' : 'disabled'}>Next Round →</button>`;
+          actionHtml += `<button type="button" class="btn btn-lime btn-sm" id="btnGenNextRound" ${allScored ? '' : 'disabled'}>${state.rounds.length >= plannedRounds() ? 'Extra Round' : 'Next Round'} →</button>`;
         }
         actionHtml += `<button type="button" class="btn btn-outline btn-sm" id="btnStartFinal4Inline">🏆 Final 4</button>`;
       } else if (rnd.phase === 'final4') {
@@ -2735,7 +2899,7 @@
         if (gone.length) {
           alertHtml = `<div class="banner banner-red match-alert"><div><strong>${gone.map(p => escapeHtml(p.name)).join(' and ')}</strong> dropped out. Sub someone in${rnd.phase === 'final4' ? '' : ', or void this game'}.</div></div>`;
         } else if (scoreNeedsCheck(m)) {
-          alertHtml = `<div class="banner banner-gold match-alert"><div>Is <strong>${m.scoreA}–${m.scoreB}</strong> right? Fix it above, or <button type="button" class="btn btn-outline btn-sm" data-score-ok="${m.id}">Yes, it's right</button></div></div>`;
+          alertHtml = `<div class="banner banner-gold match-alert"><div>${scoreProblem(m)} Is <strong>${m.scoreA}–${m.scoreB}</strong> right? Fix it above, or <button type="button" class="btn btn-outline btn-sm" data-score-ok="${m.id}">Yes, it's right</button></div></div>`;
         }
         let toolsHtml = '';
         if (m.voided) {
@@ -2771,7 +2935,7 @@
               </div>
               <div class="score-pad">
                 <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="A" data-delta="-1">−</button>
-                <input type="number" inputmode="numeric" min="0" max="999" class="s-input" ${m.voided ? 'disabled' : ''} data-score-input="${m.id}" data-side="A" value="${hasScore || m.scoreA !== '' ? m.scoreA : ''}" placeholder="–" aria-label="Team A score" />
+                <input type="number" inputmode="numeric" min="0" max="99" class="s-input" ${m.voided ? 'disabled' : ''} data-score-input="${m.id}" data-side="A" value="${hasScore || m.scoreA !== '' ? m.scoreA : ''}" placeholder="–" aria-label="Team A score" />
                 <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="A" data-delta="1">+</button>
               </div>
             </div>
@@ -2783,7 +2947,7 @@
               </div>
               <div class="score-pad">
                 <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="B" data-delta="-1">−</button>
-                <input type="number" inputmode="numeric" min="0" max="999" class="s-input" ${m.voided ? 'disabled' : ''} data-score-input="${m.id}" data-side="B" value="${hasScore || m.scoreB !== '' ? m.scoreB : ''}" placeholder="–" aria-label="Team B score" />
+                <input type="number" inputmode="numeric" min="0" max="99" class="s-input" ${m.voided ? 'disabled' : ''} data-score-input="${m.id}" data-side="B" value="${hasScore || m.scoreB !== '' ? m.scoreB : ''}" placeholder="–" aria-label="Team B score" />
                 <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="B" data-delta="1">+</button>
               </div>
             </div>
@@ -2817,6 +2981,7 @@
     }
 
     function renderStandings() {
+      const trends = playerTrends();
       const { stats } = computeStats(false);
       const hasBrackets = state.players.some(p => p.bracket === 'gold' || p.bracket === 'silver');
 
@@ -2867,7 +3032,7 @@
             <td class="num ${st.avgSpread > 0 ? 'pos' : (st.avgSpread < 0 ? 'neg' : '')}">${st.gp > 0 ? (st.avgSpread >= 0 ? '+' : '') + st.avgSpread.toFixed(2) : '–'}</td>
             <td class="num">${st.wins}-${st.ties}-${st.losses}</td>
             <td class="num">${st.gp}</td>
-            <td class="num" style="font-weight:700;">${st.rating.toFixed(3)}</td>
+            <td class="num" style="font-weight:700;">${st.rating.toFixed(3)}<br>${trendHtml(trends[p.id].change)}</td>
           </tr>
         `;
       }).join('');
@@ -2945,6 +3110,156 @@
       podiumEl.innerHTML = podiumHtml;
     }
 
+    // ==================== BRACKET DISPLAY ====================
+    // Each player's rating after every regular round, plus how their last game and last round moved them
+    function playerTrends() {
+      const all = state.rounds;
+      const regular = all.filter(r => r.phase !== 'final4');
+      const history = {}, places = [];
+      state.players.forEach(p => { history[p.id] = [3]; });
+      let lastGp = {};
+      try {
+        regular.forEach((r, i) => {
+          state.rounds = regular.slice(0, i + 1);
+          const { stats } = computeStats(false);
+          state.players.forEach(p => {
+            if (stats[p.id].gp > (lastGp[p.id] || 0)) history[p.id].push(stats[p.id].rating);
+            lastGp[p.id] = stats[p.id].gp;
+          });
+          if (r.matches.some(hasFullScore)) places.push(placesNow(stats));
+        });
+      } finally {
+        state.rounds = all;
+        computeStats(false);
+      }
+      const now = places[places.length - 1] || {}, before = places[places.length - 2] || {};
+      const out = {};
+      state.players.forEach(p => {
+        const h = history[p.id];
+        out[p.id] = {
+          history: h,
+          change: h.length > 1 ? h[h.length - 1] - h[h.length - 2] : null,
+          places: now[p.id] && before[p.id] ? before[p.id] - now[p.id] : 0
+        };
+      });
+      return out;
+    }
+
+    // Standings place within each player's current bracket
+    function placesNow(stats) {
+      const res = {};
+      ['gold', 'silver', 'seeding'].forEach(b => {
+        rankPlayers(state.players.filter(p => p.active && p.bracket === b), stats, true)
+          .forEach((p, i) => { res[p.id] = i + 1; });
+      });
+      return res;
+    }
+
+    function trendHtml(change) {
+      if (change === null) return '<span class="muted">–</span>';
+      if (Math.abs(change) < 0.0005) return '<span class="muted">= 0.000</span>';
+      return change > 0
+        ? `<span class="trend-up">▲ ${change.toFixed(3)}</span>`
+        : `<span class="trend-down">▼ ${Math.abs(change).toFixed(3)}</span>`;
+    }
+
+    function sparkline(h) {
+      if (h.length < 2) return '';
+      const lo = Math.min(...h), span = Math.max(0.05, Math.max(...h) - lo);
+      const pts = h.map((v, i) => `${(2 + i * 56 / (h.length - 1)).toFixed(1)},${(18 - (v - lo) / span * 16).toFixed(1)}`);
+      const color = h[h.length - 1] >= h[0] ? '#15803d' : '#b91c1c';
+      return `<svg class="spark" width="60" height="20" aria-hidden="true"><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/></svg>`;
+    }
+
+    function bracketGameHtml(m, tag) {
+      const scored = hasFullScore(m);
+      const a = Number(m.scoreA), b = Number(m.scoreB);
+      const row = (team, score, win) => `<div class="br-team ${win ? 'win' : ''}"><span>${team.map(id => escapeHtml(playerById(id).name)).join(' &amp; ')}</span><span>${scored ? score : ''}</span></div>`;
+      return `<div class="br-game ${m.bracket} ${m.voided ? 'voided' : ''}"><div class="br-tag">${tag}${m.voided ? ' • Voided' : ''}</div>${row(m.teamA, a, scored && a > b)}${row(m.teamB, b, scored && b > a)}</div>`;
+    }
+
+    function renderBracket() {
+      const c = state.config;
+      const regular = state.rounds.filter(r => r.phase !== 'final4');
+      const final = state.rounds.find(r => r.phase === 'final4');
+      const o = scheduleOutlook();
+      const { stats } = computeStats(false);
+      const active = state.players.filter(p => p.active);
+      const isSplit = active.some(p => p.bracket === 'gold');
+      const willSplit = !isSplit && c.twoBrackets && c.seedingRounds > 0 && active.length >= 8;
+      const label = { gold: 'Gold', silver: 'Silver', crossover: 'Crossover', seeding: '' };
+      const timeKnown = !!state.startedAt;
+      const startIn = k => timeKnown
+        ? `about ${clockTime(Date.now() + (o.current + (k - 1) * o.slot + c.changeoverMinutes) * 60000)}`
+        : `${regular.length ? Math.round(o.current + (k - 1) * o.slot + c.changeoverMinutes) : (k - 1) * o.slot} min in`;
+      const col = (cls, title, sub, games) => `<div class="br-col ${cls}"><div class="br-head">${title}<div class="muted">${sub}</div></div><div class="br-games">${games}</div></div>`;
+      const todo = (cls, tag, lines) => `<div class="br-game todo ${cls}"><div class="br-tag">${tag}</div>${lines.map(l => `<div class="br-team"><span>${l}</span></div>`).join('')}</div>`;
+
+      let html = regular.map((r, i) => {
+        const isNow = !final && i === regular.length - 1 && state.status !== 'completed';
+        const done = r.matches.every(isGameDone);
+        const phase = r.phase === 'brackets' ? 'Gold &amp; Silver' : 'Seeding';
+        return col(isNow ? 'now' : '', `Round ${r.number}`, `${phase} • ${done ? 'Done' : (isNow ? 'Now playing' : 'Not finished')}`,
+          r.matches.map(m => bracketGameHtml(m, `Court ${m.court}${label[m.bracket] ? ' • ' + label[m.bracket] : ''}`)).join(''));
+      }).join('');
+
+      // Rounds still to come: only as many as real time allows
+      const upcoming = final || state.status === 'completed' ? 0
+        : (regular.length ? Math.min(o.fit, Math.max(0, o.planned - regular.length)) : o.planned);
+      const games = Math.min(c.courts, Math.floor(active.length / 4));
+      for (let k = 1; k <= upcoming; k++) {
+        const num = regular.length + k;
+        const split = isSplit || (willSplit && num > c.seedingRounds);
+        html += col('', `Round ${num}`, `${split ? 'Gold &amp; Silver' : 'Seeding'} • ${startIn(k)}`,
+          todo('', `${games} game${games === 1 ? '' : 's'}`, [split ? 'Drawn within each bracket from the latest ratings' : 'Drawn from the latest ratings']));
+      }
+
+      // Final 4: real match-ups once launched, otherwise who would be in it right now
+      if (final) {
+        html += col('final', 'Final 4', state.status === 'completed' ? 'Done' : 'Now playing',
+          final.matches.map(m => bracketGameHtml(m, `${label[m.bracket] || 'Open'} final`)).join(''));
+        const champs = final.matches.map(m => {
+          if (!hasFullScore(m)) return todo(m.bracket, `${label[m.bracket] || 'Open'} champions`, ['To be decided']);
+          const a = Number(m.scoreA), b = Number(m.scoreB);
+          const winners = a === b ? playersInMatch(m) : (a > b ? m.teamA : m.teamB);
+          return `<div class="br-game ${m.bracket}"><div class="br-tag">${label[m.bracket] || 'Open'} ${a === b ? 'co-champions' : 'champions'}</div>${winners.map(id => `<div class="br-team win"><span>🏆 ${escapeHtml(playerById(id).name)}</span></div>`).join('')}</div>`;
+        }).join('');
+        html += col('final', 'Champions', '', champs);
+      } else if (c.reserveFinal4) {
+        const groups = isSplit || willSplit ? ['gold', 'silver'] : ['seeding'];
+        const played = Object.values(stats).some(x => x.gp > 0);
+        const pods = groups.map(b => {
+          const name = label[b] || 'Open';
+          const top = rankPlayers(active.filter(p => p.bracket === b), stats, true);
+          if (willSplit || !played) return todo(b, `${name} final`, [`Top 4${label[b] ? ' in ' + label[b] : ''}`]);
+          if (top.length < 4) return todo(b, `${name} final`, ['Needs 4 players']);
+          const pair = { '13v24': [[0, 2], [1, 3]], '12v34': [[0, 1], [2, 3]] }[state.final4Mode] || [[0, 3], [1, 2]];
+          return todo(b, `${name} final • if it started now`, pair.map(x => x.map(i => `#${i + 1} ${escapeHtml(top[i].name)}`).join(' &amp; ')));
+        }).join('');
+        const sub = regular.length && !o.finalFits ? 'No court time left for it' : startIn(upcoming + 1);
+        html += col('final', 'Final 4', sub, pods);
+      }
+      document.getElementById('bracketTrack').innerHTML = html;
+
+      document.getElementById('bracketSub').textContent =
+        `${o.planned} round${o.planned === 1 ? '' : 's'}${c.reserveFinal4 ? ' plus a Final 4' : ''} fit in ${c.totalMinutes} min (${c.roundMinutes} min games, ${c.changeoverMinutes} min changeovers). Everyone plays on until the Final 4.`;
+
+      // Player form, one table per bracket
+      const trends = playerTrends();
+      document.getElementById('bracketStats').innerHTML = (isSplit ? ['gold', 'silver'] : ['seeding']).map(b => {
+        const ranked = rankPlayers(active.filter(p => p.bracket === b), stats, true);
+        const rows = ranked.map((p, i) => {
+          const st = stats[p.id], t = trends[p.id];
+          const move = t.places > 0 ? `<span class="trend-up" title="Up ${t.places} since last round">▲${t.places}</span>`
+            : (t.places < 0 ? `<span class="trend-down" title="Down ${-t.places} since last round">▼${-t.places}</span>` : '');
+          return `<tr class="${i === 4 && c.reserveFinal4 ? 'cut-row' : ''}"><td>${i + 1} ${move}</td><td style="font-weight:700;">${escapeHtml(p.name)}</td><td class="num">${st.wins}-${st.ties}-${st.losses}</td><td class="num" style="font-weight:700;">${st.rating.toFixed(3)}</td><td class="num">${trendHtml(t.change)}</td><td class="num">${sparkline(t.history)}</td></tr>`;
+        }).join('');
+        return `<div class="card"><h2 class="card-title">${label[b] ? label[b] + ' Players' : 'Players'}</h2>
+          <p class="card-sub">${c.reserveFinal4 ? 'The top 4 are in line for the Final 4. ' : ''}Change is from each player's last game.</p>
+          <div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th class="num">W-T-L</th><th class="num">Mini-DUPR</th><th class="num">Change</th><th class="num">Trend</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+      }).join('');
+    }
+
     function renderPlayersMgmt() {
       const { stats } = computeStats(false);
       const hasBrackets = state.status === 'brackets' || state.players.some(p => p.bracket === 'gold');
@@ -2984,7 +3299,7 @@
         : `🎾 *${state.title} — Round ${rnd.number}*`;
       const lines = [
         heading,
-        `⏱ ${state.config.roundMinutes}m timed (cap ${state.config.targetScore}, ties allowed)`,
+        `⏱ ${state.config.roundMinutes}m games, ${ruleLabel()} (ties allowed if time runs out)`,
         ''
       ];
       rnd.matches.forEach(m => {
@@ -3065,6 +3380,7 @@
       renderTimer();
       renderSetup();
       renderPlay();
+      renderBracket();
       renderStandings();
       renderPlayersMgmt();
       renderShare();
@@ -3272,6 +3588,13 @@
         b.classList.toggle('active', b.dataset.tab === tabName);
       });
       if (tabName === 'share') renderShare();
+      if (tabName === 'bracket') {
+        renderTimeBar();
+        renderBracket();
+        const track = document.getElementById('bracketTrack');
+        const now = track.querySelector('.now') || track.querySelector('.final');
+        if (now) track.scrollLeft = Math.max(0, now.offsetLeft - track.offsetLeft - 20);
+      }
       if (tabName === 'standings') renderStandings();
       if (tabName === 'players') renderPlayersMgmt();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3391,6 +3714,12 @@
       });
     });
 
+    document.getElementById('cfgGameMode').addEventListener('change', e => {
+      state.config.gameMode = e.target.value;
+      saveState();
+      renderAll();
+    });
+
     document.getElementById('cfgTwoBrackets').addEventListener('change', e => {
       state.config.twoBrackets = e.target.checked;
       saveState();
@@ -3473,8 +3802,11 @@
         if (rnd) copyText(buildRoundWhatsAppText(rnd), `Round ${rnd.number} courts copied for WhatsApp!`);
       } else if (e.target.id === 'btnReshuffleRound') {
         if (withUndo('re-shuffle', () => {
+          const clock = timerSnapshot();
           state.rounds.pop();
-          return generateNextRound();
+          const ok = generateNextRound();
+          restoreTimer(clock); // new matchups, same round: keep the clock where it was
+          return ok;
         })) {
           showToast('Round re-shuffled with current active roster!');
         }
@@ -3494,7 +3826,10 @@
           ]
         );
       } else if (e.target.id === 'btnFinishTournament') {
-        withUndo('finish event', () => { state.status = 'completed'; });
+        withUndo('finish event', () => {
+          state.status = 'completed';
+          pauseTimer();
+        });
         switchTab('standings');
         showToast('Tournament complete! Champions crowned.');
       }
@@ -3509,7 +3844,8 @@
       const m = rnd.matches.find(x => x.id === matchId);
       if (!m) return;
       const key = side === 'A' ? 'scoreA' : 'scoreB';
-      m[key] = newVal === '' ? '' : clamp(Number(newVal), 0, 999);
+      m[key] = newVal === '' ? '' : clamp(Number(newVal), 0, 99);
+      m.rule = currentRule();
       markStarted();
       saveState();
       renderHeader();
@@ -3544,6 +3880,13 @@
       if (!m) return;
       const cur = m[side === 'A' ? 'scoreA' : 'scoreB'];
       const base = (cur === '' || cur === null) ? 0 : Number(cur);
+      const other = m[side === 'A' ? 'scoreB' : 'scoreA'];
+      const limit = scoreLimit(other);
+      if (delta > 0 && base >= limit) {
+        const { mode, target } = currentRule();
+        return showToast(mode === 'hard' ? `Games stop at ${target}.`
+          : (mode === 'timed' ? 'That is the highest score allowed.' : `Win by 2: that's a winning score against ${Number(other) || 0}.`));
+      }
       updateMatchScore(matchId, side, Math.max(0, base + delta));
     });
 
@@ -3552,11 +3895,13 @@
       if (!inp) return;
       const matchId = inp.dataset.scoreInput;
       const side = inp.dataset.side;
+      if (inp.value.length > 2) inp.value = inp.value.slice(0, 2); // scores are two digits at most
       const val = inp.value.trim();
       const rnd = state.rounds[state.selectedRoundIndex];
       const m = rnd && rnd.matches.find(x => x.id === matchId);
       if (!m) return;
-      m[side === 'A' ? 'scoreA' : 'scoreB'] = val === '' ? '' : clamp(Number(val), 0, 999);
+      m[side === 'A' ? 'scoreA' : 'scoreB'] = val === '' ? '' : clamp(Number(val), 0, 99);
+      m.rule = currentRule();
       saveState();
       // Defer full re-render slightly or update on change so typing 2 digits doesn't steal focus
     });
@@ -3615,6 +3960,10 @@
     }
     document.getElementById('btnEnterTv').addEventListener('click', enterTvMode);
     document.getElementById('btnEnterTvShare').addEventListener('click', enterTvMode);
+    document.getElementById('btnEnterTvBracket').addEventListener('click', () => {
+      document.body.classList.add('tv-mode');
+      switchTab('bracket');
+    });
     document.getElementById('btnExitTv').addEventListener('click', () => {
       document.body.classList.remove('tv-mode');
     });
@@ -3763,7 +4112,7 @@
       const body = `
         <div class="guide-step">
           <strong>1. Pre-Game Setup (5 mins before start)</strong>
-          Add everyone's name (paste a comma or line-separated list). Set your total reserved court time and court count, then tap <em>Auto-Optimize Time &amp; Score</em> to get recommended game length and score cap.
+          Add everyone's name (paste a comma or line-separated list). Set your total reserved court time and court count, then tap <em>Auto-Optimize Game Time</em> to get a recommended game length. Pick how games end: when time runs out, at a target score (win by 2), or a hard stop such as hard 9 or hard 11.
         </div>
         <div class="guide-step">
           <strong>2. Seeding Rounds (Everyone Starts Equal at 3.000)</strong>
@@ -3771,7 +4120,7 @@
         </div>
         <div class="guide-step">
           <strong>3. Running the Timer &amp; Score Entry</strong>
-          Use the sticky top timer for <em>Changeover</em> (2m default for slow movers) and <em>Match Play</em>. Pause anytime or tap <em>+1m</em>. The Courts tab shows how many more rounds fit; use <em>±15 min</em> if your court time changes. Tapped the wrong thing? Use <em>Undo</em>. At 0:00 the buzzer sounds: players <strong>finish the current rally</strong>, ties are allowed, and you enter scores on the Courts tab.
+          Use the sticky top timer for <em>Changeover</em> (2m default for slow movers) and <em>Match Play</em>. Pause anytime or tap <em>+1m</em>. Start the clock once for round 1; after that each new round starts its own changeover and game clock. The app compares real time with the plan and shows if you're ahead or behind, and the Courts tab shows how many more rounds fit; use <em>±15 min</em> if your court time changes. Tapped the wrong thing? Use <em>Undo</em>. At 0:00 the buzzer sounds: players <strong>finish the current rally</strong>, ties are allowed, and you enter scores on the Courts tab.
         </div>
         <div class="guide-step">
           <strong>4. Dynamic Gold &amp; Silver Split + Crossover Court</strong>
@@ -3787,7 +4136,7 @@
         </div>
         <div class="guide-step" style="margin-bottom:0;">
           <strong>7. Two Measured Outcomes: Standings + Final 4</strong>
-          If court time runs out early, <strong>Outcome #1 (Standings Leaders)</strong> is already official. When time permits, tap <em>Final 4</em> to put the Top 4 in each bracket (#1+#4 vs #2+#3) into one last championship game for <strong>Outcome #2</strong>. Use the <em>Share</em> tab to paste results straight into WhatsApp/SMS!
+          If court time runs out early, <strong>Outcome #1 (Standings Leaders)</strong> is already official. When time permits, tap <em>Final 4</em> to put the Top 4 in each bracket (#1+#4 vs #2+#3) into one last championship game for <strong>Outcome #2</strong>. The <em>Bracket</em> tab shows every round up to the Final 4, who would be in it right now, and whether each player's rating is rising or falling. Use the <em>Share</em> tab to paste results straight into WhatsApp/SMS!
         </div>
       `;
       openModal('Organizer Playbook — How to Run This Event', body, [
