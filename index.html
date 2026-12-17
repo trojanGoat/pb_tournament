@@ -936,6 +936,10 @@
     }
     body.tv-mode .tv-exit-bar { display: flex; }
 
+    .match-card.voided .team-row { opacity: 0.45; }
+    .match-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+    .match-alert { margin: 8px 0 0; padding: 8px 10px; font-size: 12px; }
+    .time-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; }
     .hidden { display: none !important; }
     .muted { color: var(--ink-subtle); font-size: 12px; }
     .divider { height: 1px; background: var(--border); margin: 12px 0; }
@@ -1256,6 +1260,13 @@
             </div>
             <div class="btn-row" id="roundActionBtns"></div>
           </div>
+          <div class="time-bar hidden" id="timeBar">
+            <div id="timeBarText"></div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-outline btn-sm" data-time-adj="-15">−15 min</button>
+              <button type="button" class="btn btn-outline btn-sm" data-time-adj="15">+15 min</button>
+            </div>
+          </div>
         </div>
 
         <!-- Bracket Split Banner when ready -->
@@ -1353,6 +1364,7 @@
             <h2 class="card-title">Mid-Tournament Roster Control</h2>
             <p class="card-sub">Drop injured/leaving players or add late arrivals between rounds without breaking stats.</p>
           </div>
+          <button type="button" class="btn btn-outline btn-sm hidden" data-undo></button>
         </div>
 
         <div class="banner banner-lime">
@@ -1532,6 +1544,7 @@
           rating: 3.000
         })),
         nextPlayerSeq: 13,
+        startedAt: null, // when play actually began (ms), drives the time-left line
         rounds: [], // { number, phase: 'seeding'|'brackets'|'final4', locked, matches: [{ id, court, bracket, teamA:[id,id], teamB:[id,id], scoreA, scoreB, balanceDiff }], byes:[id] }
         selectedRoundIndex: 0,
         final4Mode: '14v23',
@@ -1549,6 +1562,7 @@
       running: false,
       soundOn: true,
       warnedOneMin: false,
+      endAt: 0, // wall-clock deadline while running, so sleep can't stall the clock
       intervalId: null
     };
 
@@ -1559,29 +1573,158 @@
       } catch (e) { /* ignore storage restrictions */ }
     }
 
-    function loadState() {
-      // Check URL hash snapshot first
+    function readSnapshotFromHash() {
       try {
-        if (window.location.hash && window.location.hash.startsWith('#state=')) {
-          const raw = window.location.hash.slice(7);
-          const decoded = JSON.parse(decodeURIComponent(atob(raw)));
-          if (decoded && Array.isArray(decoded.players) && decoded.config) {
-            state = Object.assign(defaultState(), decoded);
-            showToast('Loaded shared tournament snapshot!');
-            return;
-          }
+        if (window.location.hash.startsWith('#state=')) {
+          const decoded = JSON.parse(decodeURIComponent(atob(window.location.hash.slice(7))));
+          if (decoded && Array.isArray(decoded.players) && decoded.config) return decoded;
         }
-      } catch (e) { /* fallback to localStorage */ }
+      } catch (e) { /* not a usable snapshot */ }
+      return null;
+    }
 
+    function clearSnapshotHash() {
+      try {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      } catch (e) { window.location.hash = ''; }
+    }
+
+    // Load this device's saved event. Returns a linked snapshot if the organizer must choose between the two.
+    function loadState() {
+      let hasSaved = false;
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed && Array.isArray(parsed.players) && parsed.config) {
             state = Object.assign(defaultState(), parsed);
+            hasSaved = true;
           }
         }
       } catch (e) { /* use default */ }
+
+      const snap = readSnapshotFromHash();
+      if (!snap) return null;
+      const incoming = Object.assign(defaultState(), snap);
+      const hasOwnEvent = hasSaved && state.rounds.length > 0;
+      if (hasOwnEvent && JSON.stringify(incoming.rounds) !== JSON.stringify(state.rounds)) return incoming;
+      if (!hasOwnEvent) useSnapshot(incoming);
+      else clearSnapshotHash();
+      return null;
+    }
+
+    // Copy the snapshot into this device's storage and drop it from the URL, so a refresh keeps newer scores
+    function useSnapshot(incoming) {
+      state = incoming;
+      saveState();
+      clearUndo();
+      resetTimerForNewRound(false);
+      clearSnapshotHash();
+      showToast('Loaded shared tournament snapshot!');
+    }
+
+    // ==================== UNDO ====================
+    const UNDO_KEY = STORAGE_KEY + '_undo';
+    let undoStack = [];
+    try { undoStack = JSON.parse(localStorage.getItem(UNDO_KEY)) || []; } catch (e) { undoStack = []; }
+
+    function saveUndo() {
+      try { localStorage.setItem(UNDO_KEY, JSON.stringify(undoStack)); } catch (e) { /* ignore */ }
+    }
+
+    function clearUndo() {
+      undoStack = [];
+      saveUndo();
+    }
+
+    // Run a change that can be undone. If fn returns false, everything is put back as it was.
+    function withUndo(label, fn) {
+      const snap = JSON.stringify(state);
+      const clock = timerSnapshot();
+      if (fn() === false) {
+        state = JSON.parse(snap);
+        saveState();
+        renderAll();
+        return false;
+      }
+      undoStack.push({ label, snap, clock });
+      undoStack = undoStack.slice(-12);
+      saveUndo();
+      saveState();
+      renderAll();
+      return true;
+    }
+
+    function undoLast() {
+      const step = undoStack[undoStack.length - 1];
+      if (!step) return;
+      const prev = JSON.parse(step.snap);
+      const countScored = rounds => rounds.reduce((n, r) => n + r.matches.filter(hasFullScore).length, 0);
+      // Keep scores typed since then for games that still exist, plus current settings
+      prev.rounds.forEach((r, i) => r.matches.forEach(m => {
+        const cur = state.rounds[i] && state.rounds[i].matches.find(x => x.id === m.id);
+        if (cur && JSON.stringify([cur.teamA, cur.teamB]) === JSON.stringify([m.teamA, m.teamB])) {
+          m.scoreA = cur.scoreA;
+          m.scoreB = cur.scoreB;
+          m.scoreOk = cur.scoreOk;
+        }
+      }));
+      const lost = countScored(state.rounds) - countScored(prev.rounds);
+      const apply = () => {
+        const roundsChanged = prev.rounds.length !== state.rounds.length;
+        prev.config = state.config;
+        prev.title = state.title;
+        prev.startedAt = state.startedAt;
+        prev.selectedRoundIndex = Math.max(0, prev.rounds.length - 1);
+        state = prev;
+        undoStack.pop();
+        saveUndo();
+        saveState();
+        if (roundsChanged) restoreTimer(step.clock);
+        renderAll();
+        if (state.status === 'setup') switchTab('setup');
+        showToast('Undone: ' + step.label);
+      };
+      if (lost <= 0) return apply();
+      openModal('Undo: ' + step.label + '?',
+        `<p style="margin:0;">This also removes <strong>${lost} score${lost === 1 ? '' : 's'}</strong> entered since then.</p>`,
+        [
+          { label: 'Cancel', className: 'btn-outline' },
+          { label: 'Undo It', className: 'btn-gold', onClick: apply }
+        ]);
+    }
+
+    function renderUndo() {
+      const step = undoStack[undoStack.length - 1];
+      document.querySelectorAll('[data-undo]').forEach(b => {
+        b.classList.toggle('hidden', !step);
+        b.textContent = step ? '↩ Undo: ' + step.label : '';
+      });
+    }
+
+    // ==================== GAME STATUS HELPERS ====================
+    function hasFullScore(m) {
+      return !m.voided && m.scoreA !== '' && m.scoreB !== '' && m.scoreA !== null && m.scoreB !== null;
+    }
+
+    // Catch likely typos: far past the score cap, or 0-0
+    function scoreNeedsCheck(m) {
+      if (!hasFullScore(m)) return false;
+      const a = Number(m.scoreA), b = Number(m.scoreB);
+      const odd = Math.max(a, b) > Number(state.config.targetScore) + 6 || (a === 0 && b === 0);
+      return odd && m.scoreOk !== `${a}-${b}`;
+    }
+
+    function isGameDone(m) {
+      return !!m.voided || (hasFullScore(m) && !scoreNeedsCheck(m));
+    }
+
+    function playersInMatch(m) {
+      return [...m.teamA, ...m.teamB];
+    }
+
+    function markStarted() {
+      if (!state.startedAt && state.rounds.length <= 1) state.startedAt = Date.now();
     }
 
     // ==================== AUDIO BUZZER (WEB AUDIO API) ====================
@@ -1637,6 +1780,7 @@
       const opponents = {}; // id -> { oppId: count }
       const byeCounts = {};
       const lastRoundBye = {};
+      const justArrived = {};
 
       for (const p of state.players) {
         ratings[p.id] = 3.000;
@@ -1671,6 +1815,22 @@
         const rnd = state.rounds[rIdx];
         if (!includeFinal4 && rnd.phase === 'final4') continue;
 
+        // Voided games count as sitting out. Anyone absent gets the average sit-out share,
+        // so late arrivals and returners aren't first in line to sit.
+        const voidedIds = rnd.matches.filter(m => m.voided).flatMap(playersInMatch);
+        const present = new Set([...(rnd.byes || []), ...rnd.matches.flatMap(playersInMatch)]);
+        const share = present.size ? ((rnd.byes || []).length + voidedIds.length) / present.size : 0;
+        for (const p of state.players) {
+          justArrived[p.id] = !present.has(p.id);
+          if (!present.has(p.id)) byeCounts[p.id] += share;
+        }
+        for (const id of voidedIds) {
+          if (byeCounts[id] !== undefined) {
+            byeCounts[id]++;
+            lastRoundBye[id] = rIdx;
+          }
+        }
+
         for (const bid of (rnd.byes || [])) {
           if (byeCounts[bid] !== undefined) {
             byeCounts[bid]++;
@@ -1680,6 +1840,7 @@
         }
 
         for (const m of rnd.matches) {
+          if (m.voided) continue;
           // Track partner/opponent history even before scores are entered
           const [a1, a2] = m.teamA;
           const [b1, b2] = m.teamB;
@@ -1748,7 +1909,7 @@
         p.rating = st.rating;
       }
 
-      return { stats, partners, opponents, byeCounts, lastRoundBye };
+      return { stats, partners, opponents, byeCounts, lastRoundBye, justArrived };
     }
 
     function getMinEligibleGames(statsMap) {
@@ -1779,22 +1940,24 @@
     }
 
     // ==================== RATING-BALANCED MATCHMAKER ====================
-    function selectPlayingAndByes(poolPlayers, maxCourts, byeCounts, lastRoundBye, currentRoundIdx) {
+    function selectPlayingAndByes(poolPlayers, maxCourts, byeCounts, lastRoundBye, currentRoundIdx, justArrived = {}) {
       const maxPlayable = Math.min(Math.floor(poolPlayers.length / 4), maxCourts) * 4;
       const numByes = poolPlayers.length - maxPlayable;
       if (numByes <= 0) {
         return { playing: [...poolPlayers], byes: [] };
       }
 
-      // Sort candidates for bye: fewest byes first, not sat out last round, then random tiebreak
+      // Sort candidates for bye: just-arrived players last, then fewest byes first, not sat out last round, then random tiebreak
       const candidates = [...poolPlayers].map(p => ({
         p,
+        fresh: justArrived[p.id] ? 1 : 0,
         byes: byeCounts[p.id] || 0,
         satLast: lastRoundBye[p.id] === currentRoundIdx - 1 ? 1 : 0,
         rand: Math.random()
       }));
       candidates.sort((a, b) => {
-        if (a.byes !== b.byes) return a.byes - b.byes;
+        if (a.fresh !== b.fresh) return a.fresh - b.fresh;
+        if (Math.abs(a.byes - b.byes) > 1e-9) return a.byes - b.byes;
         if (a.satLast !== b.satLast) return a.satLast - b.satLast;
         return a.rand - b.rand;
       });
@@ -1848,8 +2011,8 @@
     }
 
     function generateMatchesForPool(poolPlayers, maxCourts, bracketLabel, courtStartNum, engineData, roundIdx) {
-      const { stats, partners, opponents, byeCounts, lastRoundBye } = engineData;
-      const { playing, byes } = selectPlayingAndByes(poolPlayers, maxCourts, byeCounts, lastRoundBye, roundIdx);
+      const { stats, partners, opponents, byeCounts, lastRoundBye, justArrived } = engineData;
+      const { playing, byes } = selectPlayingAndByes(poolPlayers, maxCourts, byeCounts, lastRoundBye, roundIdx, justArrived);
       const numPods = Math.floor(playing.length / 4);
       if (numPods === 0) return { matches: [], byes: byes.map(p => p.id) };
 
@@ -1902,7 +2065,23 @@
       return { matches, byes: byes.map(p => p.id) };
     }
 
+    // Anyone without a bracket after the split (e.g. left before it, came back later) joins the closest one
+    function placeUnbracketed(stats) {
+      const inB = b => state.players.filter(p => p.active && p.bracket === b);
+      state.players.filter(p => p.active && p.bracket === 'seeding').forEach(p => {
+        const gold = inB('gold'), silver = inB('silver');
+        const avg = list => list.reduce((n, x) => n + stats[x.id].avgHybrid, 0) / Math.max(1, list.length);
+        const mine = stats[p.id];
+        if (mine.gp > 0 && gold.length && silver.length) {
+          p.bracket = Math.abs(mine.avgHybrid - avg(gold)) < Math.abs(mine.avgHybrid - avg(silver)) ? 'gold' : 'silver';
+        } else {
+          p.bracket = gold.length < silver.length ? 'gold' : 'silver';
+        }
+      });
+    }
+
     function generateNextRound() {
+      if (state.rounds.length > 0) markStarted();
       const engineData = computeStats(false);
       const roundIdx = state.rounds.length;
       const totalCourts = Number(state.config.courts) || 1;
@@ -1914,6 +2093,7 @@
 
       if (state.status === 'brackets') {
         phase = 'brackets';
+        placeUnbracketed(engineData.stats);
         let goldPlayers = activePlayers.filter(p => p.bracket === 'gold');
         let silverPlayers = activePlayers.filter(p => p.bracket === 'silver');
 
@@ -1928,19 +2108,22 @@
           byes = res.byes;
           showToast('Active players dropped below 8 — merged into 1 unified pool so nobody is stranded.');
         } else {
-          if (goldPlayers.length < 4 && silverPlayers.length > 4) {
+          const moved = [];
+          while (goldPlayers.length < 4 && silverPlayers.length > 4) {
             const topSilver = rankPlayers(silverPlayers, engineData.stats)[0];
             topSilver.bracket = 'gold';
+            moved.push(`${topSilver.name} to Gold`);
             goldPlayers = activePlayers.filter(p => p.bracket === 'gold');
             silverPlayers = activePlayers.filter(p => p.bracket === 'silver');
-            showToast(`Auto-rebalanced: moved ${topSilver.name} to Gold so both brackets have 4+ players.`);
-          } else if (silverPlayers.length < 4 && goldPlayers.length > 4) {
+          }
+          while (silverPlayers.length < 4 && goldPlayers.length > 4) {
             const bottomGold = rankPlayers(goldPlayers, engineData.stats).slice(-1)[0];
             bottomGold.bracket = 'silver';
+            moved.push(`${bottomGold.name} to Silver`);
             goldPlayers = activePlayers.filter(p => p.bracket === 'gold');
             silverPlayers = activePlayers.filter(p => p.bracket === 'silver');
-            showToast(`Auto-rebalanced: moved ${bottomGold.name} to Silver so both brackets have 4+ players.`);
           }
+          if (moved.length) showToast(`Auto-rebalanced: moved ${moved.join(', ')} so both brackets have 4+ players.`);
 
           const maxGold = Math.floor(goldPlayers.length / 4);
           const maxSilver = Math.floor(silverPlayers.length / 4);
@@ -1950,6 +2133,12 @@
           if (maxGold + maxSilver <= totalCourts) {
             goldCourts = maxGold;
             silverCourts = maxSilver;
+          } else if (totalCourts === 1) {
+            // One court for two brackets: whichever has sat out more plays next
+            const avgSits = list => list.reduce((n, p) => n + engineData.byeCounts[p.id], 0) / list.length;
+            const goldFirst = avgSits(goldPlayers) >= avgSits(silverPlayers);
+            goldCourts = goldFirst ? 1 : 0;
+            silverCourts = goldFirst ? 0 : 1;
           } else {
             goldCourts = Math.max(1, Math.round(totalCourts * (goldPlayers.length / Math.max(1, activePlayers.length))));
             goldCourts = Math.min(goldCourts, maxGold, totalCourts - (maxSilver > 0 ? 1 : 0));
@@ -2022,7 +2211,19 @@
       };
     }
 
+    function unfinishedGamesNote() {
+      const open = state.rounds.filter(r => r.phase !== 'final4')
+        .flatMap(r => r.matches.filter(m => !isGameDone(m)).map(m => `Round ${r.number} Court ${m.court}`));
+      return open.length
+        ? `<div class="banner banner-gold" style="margin:10px 0 0;"><span>⚠️</span><div><strong>Not finished yet:</strong> ${open.join(', ')}. Games without a score won't count.</div></div>`
+        : '';
+    }
+
     function launchFinal4() {
+      return withUndo('Final 4', buildFinal4);
+    }
+
+    function buildFinal4() {
       // Remove existing final4 if regenerating
       state.rounds = state.rounds.filter(r => r.phase !== 'final4');
       const { stats } = computeStats(false);
@@ -2048,7 +2249,7 @@
 
       if (matches.length === 0) {
         showToast('Need at least 4 active players to run a Final 4 game.');
-        return;
+        return false;
       }
 
       state.status = 'final4';
@@ -2106,71 +2307,178 @@
       return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
     }
 
+    const TIMER_KEY = STORAGE_KEY + '_timer';
+    let lastTimerSave = '';
+
+    function timerSnapshot() {
+      return {
+        phase: timer.phase, running: timer.running, endAt: timer.running ? timer.endAt : 0,
+        secondsLeft: timer.running ? null : timer.secondsLeft, warnedOneMin: timer.warnedOneMin, soundOn: timer.soundOn
+      };
+    }
+
+    function saveTimer() {
+      const str = JSON.stringify(timerSnapshot());
+      if (str === lastTimerSave) return;
+      lastTimerSave = str;
+      try { localStorage.setItem(TIMER_KEY, str); } catch (e) { /* ignore */ }
+    }
+
+    function restoreTimer(saved) {
+      pauseTimer();
+      if (!saved) return renderTimer();
+      timer.phase = saved.phase === 'changeover' ? 'changeover' : 'play';
+      timer.warnedOneMin = !!saved.warnedOneMin;
+      timer.soundOn = saved.soundOn !== false;
+      if (saved.running && saved.endAt) {
+        timer.endAt = saved.endAt;
+        timer.running = true;
+        timer.intervalId = setInterval(syncTimer, 500);
+        keepScreenOn();
+        syncTimer();
+      } else {
+        timer.secondsLeft = Number(saved.secondsLeft) || 0;
+        renderTimer();
+      }
+    }
+
+    // Keep the screen awake while the clock runs (where the browser supports it)
+    let wakeLock = null;
+    async function keepScreenOn() {
+      try {
+        if (wakeLock || !timer.running || !navigator.wakeLock) return;
+        const lock = await navigator.wakeLock.request('screen');
+        if (!timer.running || wakeLock) return lock.release();
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      } catch (e) { /* not allowed right now */ }
+    }
+
+    function setTimerLeft(secs) {
+      timer.secondsLeft = secs;
+      timer.endAt = Date.now() + secs * 1000;
+    }
+
     function resetTimerForNewRound(startInChangeover) {
-      stopTimerInterval();
-      timer.running = false;
+      pauseTimer();
       timer.warnedOneMin = false;
       if (startInChangeover && state.config.changeoverMinutes > 0) {
         timer.phase = 'changeover';
-        timer.secondsLeft = state.config.changeoverMinutes * 60;
+        setTimerLeft(state.config.changeoverMinutes * 60);
       } else {
         timer.phase = 'play';
-        timer.secondsLeft = state.config.roundMinutes * 60;
+        setTimerLeft(state.config.roundMinutes * 60);
       }
       renderTimer();
     }
 
-    function stopTimerInterval() {
+    function pauseTimer() {
       if (timer.intervalId !== null) {
         clearInterval(timer.intervalId);
         timer.intervalId = null;
+      }
+      timer.running = false;
+      if (wakeLock) {
+        const lock = wakeLock;
+        wakeLock = null;
+        lock.release().catch(() => {});
       }
     }
 
     function toggleTimer() {
       getAudioCtx();
       if (timer.running) {
-        stopTimerInterval();
-        timer.running = false;
+        syncTimer();
+        pauseTimer();
       } else {
         if (timer.secondsLeft <= 0) {
           timer.secondsLeft = (timer.phase === 'changeover' ? state.config.changeoverMinutes : state.config.roundMinutes) * 60;
+          timer.warnedOneMin = false;
         }
+        setTimerLeft(timer.secondsLeft);
         timer.running = true;
-        stopTimerInterval();
-        timer.intervalId = setInterval(tickTimer, 1000);
+        timer.intervalId = setInterval(syncTimer, 500);
+        keepScreenOn();
+        markStarted();
+        saveState();
       }
       renderTimer();
     }
 
-    function tickTimer() {
+    // Work from the deadline rather than counting ticks, so the clock is right after a phone wakes up
+    function syncTimer() {
       if (!timer.running) return;
-      timer.secondsLeft = Math.max(0, timer.secondsLeft - 1);
+      const left = () => Math.ceil((timer.endAt - Date.now()) / 1000);
+      let buzz = false;
 
-      if (timer.phase === 'play' && timer.secondsLeft === 60 && !timer.warnedOneMin) {
+      if (timer.phase === 'changeover' && left() <= 0) {
+        timer.phase = 'play';
+        timer.endAt += state.config.roundMinutes * 60000;
+        timer.warnedOneMin = false;
+        buzz = true;
+        showToast('Changeover done — Match Play started!');
+      }
+      timer.secondsLeft = Math.max(0, left());
+      if (timer.secondsLeft === 0) {
+        pauseTimer();
+        buzz = true;
+        showToast('Time! Finish current rally & enter scores.');
+      } else if (timer.phase === 'play' && timer.secondsLeft <= 60 && !timer.warnedOneMin) {
         timer.warnedOneMin = true;
         playOneMinWarning();
         showToast('1 minute remaining!');
       }
-
-      if (timer.secondsLeft === 0) {
-        playBuzzer();
-        if (timer.phase === 'changeover') {
-          // Auto-transition to Match Play (paused or running? Auto-start Match Play!)
-          timer.phase = 'play';
-          timer.secondsLeft = state.config.roundMinutes * 60;
-          timer.warnedOneMin = false;
-          showToast('Changeover done — Match Play started!');
-        } else {
-          stopTimerInterval();
-          timer.running = false;
-          showToast('Time! Finish current rally & enter scores.');
-        }
-      }
+      if (buzz) playBuzzer();
       renderTimer();
     }
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      syncTimer();
+      renderTimeBar();
+      keepScreenOn();
+    });
+
+    // Court time left, and how many more rounds fit
+    function renderTimeBar() {
+      const bar = document.getElementById('timeBar');
+      const unknown = !state.startedAt && state.rounds.length > 1;
+      const show = state.rounds.length > 0 && state.status !== 'setup' && state.status !== 'completed' && !unknown;
+      bar.classList.toggle('hidden', !show);
+      if (!show) return;
+
+      const c = state.config;
+      const left = c.totalMinutes - (state.startedAt ? (Date.now() - state.startedAt) / 60000 : 0);
+      const latest = state.rounds[state.rounds.length - 1];
+      const current = latest.matches.every(isGameDone) ? 0
+        : timer.secondsLeft / 60 + (timer.phase === 'changeover' ? c.roundMinutes : 0);
+      const slot = c.roundMinutes + c.changeoverMinutes;
+      const afterThis = left - current;
+      const rounds = Math.floor((afterThis - (c.reserveFinal4 ? slot : 0)) / slot + 1e-6);
+
+      let plan;
+      if (latest.phase === 'final4') plan = 'Final 4 in progress';
+      else if (left <= 0) plan = 'Wrap up: finish scores and read out the standings';
+      else if (rounds >= 1) plan = `${rounds} more round${rounds === 1 ? '' : 's'} after this one${c.reserveFinal4 ? ', then Final 4' : ''}`;
+      else if (c.reserveFinal4 && afterThis >= slot) plan = 'Last regular round, then Final 4';
+      else plan = c.reserveFinal4 ? 'Last round: no time for a Final 4, standings decide it' : 'Last round';
+
+      const ends = state.startedAt
+        ? ` (ends ${new Date(state.startedAt + c.totalMinutes * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})`
+        : ' (clock starts with the first timer or score)';
+      const time = left > 0 ? `${Math.ceil(left)} min left` : `${Math.ceil(-left)} min over`;
+      const html = `⏳ <strong>${time}</strong><span class="muted">${ends}</span><br><strong>${plan}</strong>`;
+      const el = document.getElementById('timeBarText');
+      if (el.dataset.html !== html) {
+        el.dataset.html = html;
+        el.innerHTML = html;
+      }
+    }
+    setInterval(renderTimeBar, 15000);
+
     function renderTimer() {
+      saveTimer();
+      renderTimeBar();
       const strip = document.getElementById('timerStrip');
       if (state.status === 'setup') {
         strip.classList.add('hidden');
@@ -2337,7 +2645,7 @@
       // Round Tabs
       document.getElementById('roundTabs').innerHTML = state.rounds.map((r, i) => {
         const label = r.phase === 'final4' ? '🏆 Final 4' : `Rd ${r.number}`;
-        const done = r.matches.every(m => m.scoreA !== '' && m.scoreB !== '');
+        const done = r.matches.every(isGameDone);
         return `<button type="button" class="round-pill ${i === rIdx ? 'active' : ''}" data-select-round="${i}">${label}${done ? ' ✓' : ''}</button>`;
       }).join('');
 
@@ -2348,7 +2656,7 @@
       document.getElementById('activeRoundSubtitle').textContent = phaseDesc;
 
       // Check if all scores in current round are filled
-      const allScored = rnd.matches.every(m => m.scoreA !== '' && m.scoreB !== '' && m.scoreA !== null && m.scoreB !== null);
+      const allScored = rnd.matches.every(isGameDone);
       const canSplitNow = state.status === 'seeding' &&
         state.config.twoBrackets &&
         state.players.filter(p => p.active).length >= 8 &&
@@ -2378,7 +2686,9 @@
           actionHtml += `<button type="button" class="btn btn-gold btn-sm" id="btnFinishTournament">🎉 Crown Champions</button>`;
         }
       }
+      actionHtml += '<button type="button" class="btn btn-outline btn-sm hidden" data-undo></button>';
       actionEl.innerHTML = actionHtml;
+      renderUndo();
 
       // Court Cards
       const cap = Number(state.config.spreadCap) || 7;
@@ -2394,7 +2704,8 @@
         const rA = ((stats[a1.id]?.rating || 3) + (stats[a2.id]?.rating || 3)) / 2;
         const rB = ((stats[b1.id]?.rating || 3) + (stats[b2.id]?.rating || 3)) / 2;
 
-        const hasScore = m.scoreA !== '' && m.scoreB !== '' && m.scoreA !== null && m.scoreB !== null;
+        const hasScore = hasFullScore(m);
+        const canEdit = isLatest && !hasScore && !m.voided && state.status !== 'completed';
         const sA = hasScore ? Number(m.scoreA) : null;
         const sB = hasScore ? Number(m.scoreB) : null;
 
@@ -2411,7 +2722,22 @@
             : (m.bracket === 'silver' ? '<span class="badge badge-silver">Silver</span>'
               : (m.bracket === 'crossover' ? '<span class="badge badge-crossover">Crossover</span>' : '<span class="badge badge-seeding">Seeding</span>')));
 
-        let footerText = `Balance Δ ${m.balanceDiff.toFixed(2)} • Enter final score`;
+        const gone = canEdit ? playersInMatch(m).map(playerById).filter(p => !p.active) : [];
+        let alertHtml = '';
+        if (gone.length) {
+          alertHtml = `<div class="banner banner-red match-alert"><div><strong>${gone.map(p => escapeHtml(p.name)).join(' and ')}</strong> dropped out. Sub someone in${rnd.phase === 'final4' ? '' : ', or void this game'}.</div></div>`;
+        } else if (scoreNeedsCheck(m)) {
+          alertHtml = `<div class="banner banner-gold match-alert"><div>Is <strong>${m.scoreA}–${m.scoreB}</strong> right? Fix it above, or <button type="button" class="btn btn-outline btn-sm" data-score-ok="${m.id}">Yes, it's right</button></div></div>`;
+        }
+        let toolsHtml = '';
+        if (m.voided) {
+          toolsHtml = `<button type="button" class="btn btn-outline btn-sm" data-unvoid="${m.id}">Restore Game</button>`;
+        } else if (!hasScore) {
+          if (canEdit) toolsHtml += `<button type="button" class="btn btn-outline btn-sm" data-sub-match="${m.id}">Sub Player</button>`;
+          if (rnd.phase !== 'final4') toolsHtml += `<button type="button" class="btn btn-outline btn-sm" data-void="${m.id}">Void Game</button>`;
+        }
+
+        let footerText = m.voided ? "Voided: doesn't count for anyone" : `Balance Δ ${m.balanceDiff.toFixed(2)} • Enter final score`;
         if (hasScore) {
           const diff = sA - sB;
           const capped = clamp(diff, -cap, cap);
@@ -2424,7 +2750,7 @@
         }
 
         return `
-          <div class="match-card ${cardType} ${hasScore ? 'scored' : ''}">
+          <div class="match-card ${cardType} ${hasScore ? 'scored' : ''} ${m.voided ? 'voided' : ''}">
             <div class="match-top">
               <div class="court-label">Court ${m.court} ${bBadge}</div>
               <span class="badge badge-tight">${m.balanceDiff <= 0.12 ? 'Tight Match' : 'Δ ' + m.balanceDiff.toFixed(2)}</span>
@@ -2436,9 +2762,9 @@
                 <div class="team-rating">Avg DUPR ${rA.toFixed(2)}</div>
               </div>
               <div class="score-pad">
-                <button type="button" class="s-btn" data-score-step="${m.id}" data-side="A" data-delta="-1">−</button>
-                <input type="number" inputmode="numeric" min="0" max="99" class="s-input" data-score-input="${m.id}" data-side="A" value="${hasScore || m.scoreA !== '' ? m.scoreA : ''}" placeholder="–" aria-label="Team A score" />
-                <button type="button" class="s-btn" data-score-step="${m.id}" data-side="A" data-delta="1">+</button>
+                <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="A" data-delta="-1">−</button>
+                <input type="number" inputmode="numeric" min="0" max="999" class="s-input" ${m.voided ? 'disabled' : ''} data-score-input="${m.id}" data-side="A" value="${hasScore || m.scoreA !== '' ? m.scoreA : ''}" placeholder="–" aria-label="Team A score" />
+                <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="A" data-delta="1">+</button>
               </div>
             </div>
 
@@ -2448,16 +2774,18 @@
                 <div class="team-rating">Avg DUPR ${rB.toFixed(2)}</div>
               </div>
               <div class="score-pad">
-                <button type="button" class="s-btn" data-score-step="${m.id}" data-side="B" data-delta="-1">−</button>
-                <input type="number" inputmode="numeric" min="0" max="99" class="s-input" data-score-input="${m.id}" data-side="B" value="${hasScore || m.scoreB !== '' ? m.scoreB : ''}" placeholder="–" aria-label="Team B score" />
-                <button type="button" class="s-btn" data-score-step="${m.id}" data-side="B" data-delta="1">+</button>
+                <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="B" data-delta="-1">−</button>
+                <input type="number" inputmode="numeric" min="0" max="999" class="s-input" ${m.voided ? 'disabled' : ''} data-score-input="${m.id}" data-side="B" value="${hasScore || m.scoreB !== '' ? m.scoreB : ''}" placeholder="–" aria-label="Team B score" />
+                <button type="button" class="s-btn" ${m.voided ? 'disabled' : ''} data-score-step="${m.id}" data-side="B" data-delta="1">+</button>
               </div>
             </div>
 
             <div class="match-footer">
               <span>${footerText}</span>
-              ${hasScore ? '<strong style="color:#15803d;">✓ Saved</strong>' : '<span>Pending</span>'}
+              ${hasScore ? '<strong style="color:#15803d;">✓ Saved</strong>' : `<span>${m.voided ? 'Voided' : 'Pending'}</span>`}
             </div>
+            ${alertHtml}
+            ${toolsHtml ? `<div class="match-tools">${toolsHtml}</div>` : ''}
           </div>
         `;
       }).join('');
@@ -2657,7 +2985,7 @@
             : (m.bracket === 'crossover' ? ' [Crossover]' : ''));
         const tA = `${playerById(m.teamA[0]).name} & ${playerById(m.teamA[1]).name}`;
         const tB = `${playerById(m.teamB[0]).name} & ${playerById(m.teamB[1]).name}`;
-        const sc = (m.scoreA !== '' && m.scoreB !== '') ? `  (${m.scoreA}–${m.scoreB})` : '';
+        const sc = m.voided ? '  (voided)' : (hasFullScore(m) ? `  (${m.scoreA}–${m.scoreB})` : '');
         lines.push(`*Court ${m.court}${bTag}:* ${tA} vs ${tB}${sc}`);
       });
       if (rnd.byes && rnd.byes.length) {
@@ -2708,9 +3036,9 @@
       }
 
       const latest = state.rounds[state.rounds.length - 1];
-      if (latest && latest.matches.some(m => m.scoreA === '' || m.scoreB === '')) {
+      if (latest && latest.matches.some(m => !m.voided && !hasFullScore(m))) {
         lines.push(`🎾 *CURRENT COURTS (Round ${latest.number}):*`);
-        latest.matches.forEach(m => {
+        latest.matches.filter(m => !m.voided).forEach(m => {
           lines.push(`Court ${m.court}: ${playerById(m.teamA[0]).name} & ${playerById(m.teamA[1]).name} vs ${playerById(m.teamB[0]).name} & ${playerById(m.teamB[1]).name}`);
         });
         if (latest.byes && latest.byes.length) {
@@ -2791,6 +3119,61 @@
       document.body.removeChild(ta);
     }
 
+    // ==================== SUBSTITUTE MODAL ====================
+    function openSubModal(matchId) {
+      const rnd = state.rounds[state.selectedRoundIndex];
+      const m = rnd.matches.find(x => x.id === matchId);
+      const { stats, byeCounts } = computeStats(false);
+      const busy = new Set(rnd.matches.filter(x => !x.voided).flatMap(playersInMatch));
+      let free = state.players.filter(p => p.active && !busy.has(p.id));
+      if (rnd.phase === 'final4') {
+        // Next in the standings, same bracket first
+        free = rankPlayers(free, stats, true);
+        free.sort((a, b) => (b.bracket === m.bracket) - (a.bracket === m.bracket));
+      } else {
+        free.sort((a, b) => byeCounts[b.id] - byeCounts[a.id]);
+      }
+      if (free.length === 0) {
+        openModal('No One Is Free to Sub In',
+          `<p style="margin:0;">Everyone active is on a court. Add a late arrival on the Players tab${rnd.phase === 'final4' ? '' : ', or void this game'}.</p>`,
+          [{ label: 'OK', className: 'btn-lime' }]);
+        return;
+      }
+      const out = playersInMatch(m).map(playerById);
+      const goneId = (out.find(p => !p.active) || out[0]).id;
+      const option = (p, sel) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${escapeHtml(p.name)}${p.active ? '' : ' (dropped out)'}</option>`;
+      openModal(`Sub a Player: Court ${m.court}`, `
+        <div class="field"><label for="subOut">Coming off</label>
+          <select id="subOut" class="select">${out.map(p => option(p, goneId)).join('')}</select></div>
+        <div class="field"><label for="subIn">Coming on</label>
+          <select id="subIn" class="select">${free.map(p => option(p, free[0].id)).join('')}</select></div>
+        <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
+          <input type="checkbox" id="subDrop" /> The player coming off is done for the day</label>
+        <p class="muted" style="margin:10px 0 0;">The sub gets the full result of this game. The player coming off gets none.</p>`,
+        [
+          { label: 'Cancel', className: 'btn-outline' },
+          {
+            label: 'Make the Sub',
+            className: 'btn-lime',
+            onClick: () => {
+              const outId = document.getElementById('subOut').value;
+              const inId = document.getElementById('subIn').value;
+              const drop = document.getElementById('subDrop').checked;
+              const off = playerById(outId), on = playerById(inId);
+              withUndo(`sub ${on.name} for ${off.name}`, () => {
+                ['teamA', 'teamB'].forEach(t => { m[t] = m[t].map(id => id === outId ? inId : id); });
+                if (drop) off.active = false;
+                rnd.byes = (rnd.byes || []).filter(id => id !== inId);
+                if (off.active && rnd.phase !== 'final4') rnd.byes.push(outId);
+                const avg = t => (stats[t[0]].rating + stats[t[1]].rating) / 2;
+                m.balanceDiff = Number(Math.abs(avg(m.teamA) - avg(m.teamB)).toFixed(3));
+              });
+              showToast(`${on.name} is in for ${off.name} on Court ${m.court}.`);
+            }
+          }
+        ]);
+    }
+
     // ==================== DYNAMIC BRACKET SPLIT MODAL ====================
     function openBracketSplitModal() {
       const { stats } = computeStats(false);
@@ -2849,13 +3232,14 @@
             label: 'Confirm Split & Generate Next Round',
             className: 'btn-lime',
             onClick: () => {
-              state.players.forEach(p => {
-                if (draftBrackets[p.id]) p.bracket = draftBrackets[p.id];
+              const ok = withUndo('Gold/Silver split', () => {
+                state.players.forEach(p => {
+                  if (draftBrackets[p.id]) p.bracket = draftBrackets[p.id];
+                });
+                state.status = 'brackets';
+                return generateNextRound();
               });
-              state.status = 'brackets';
-              generateNextRound();
-              renderAll();
-              showToast('Brackets split! Next round generated.');
+              if (ok) showToast('Brackets split! Next round generated.');
             }
           }
         ]
@@ -3021,12 +3405,15 @@
 
     document.getElementById('btnStartTournament').addEventListener('click', () => {
       if (state.players.length < 4) return showToast('Add at least 4 players first.');
-      state.status = 'seeding';
-      state.rounds = [];
-      state.players.forEach(p => { p.active = true; p.bracket = 'seeding'; p.rating = 3.000; });
-      if (generateNextRound()) {
+      clearUndo();
+      state.startedAt = null;
+      if (withUndo('start event', () => {
+        state.status = 'seeding';
+        state.rounds = [];
+        state.players.forEach(p => { p.active = true; p.bracket = 'seeding'; p.rating = 3.000; });
+        return generateNextRound();
+      })) {
         switchTab('play');
-        renderAll();
         showToast('Round 1 generated! Tap Start on the timer when ready.');
       }
     });
@@ -3036,13 +3423,12 @@
     // Timer Controls
     document.getElementById('btnTimerToggle').addEventListener('click', toggleTimer);
     document.getElementById('btnTimerPlus1').addEventListener('click', () => {
-      timer.secondsLeft += 60;
+      setTimerLeft(timer.secondsLeft + 60);
       renderTimer();
       showToast('+1 minute added');
     });
     document.getElementById('btnTimerPhase').addEventListener('click', () => {
-      stopTimerInterval();
-      timer.running = false;
+      pauseTimer();
       timer.warnedOneMin = false;
       if (timer.phase === 'changeover') {
         timer.phase = 'play';
@@ -3054,8 +3440,7 @@
       renderTimer();
     });
     document.getElementById('btnTimerReset').addEventListener('click', () => {
-      stopTimerInterval();
-      timer.running = false;
+      pauseTimer();
       timer.warnedOneMin = false;
       timer.secondsLeft = (timer.phase === 'changeover' ? Math.max(1, state.config.changeoverMinutes) : state.config.roundMinutes) * 60;
       renderTimer();
@@ -3079,14 +3464,14 @@
         const rnd = state.rounds[state.selectedRoundIndex];
         if (rnd) copyText(buildRoundWhatsAppText(rnd), `Round ${rnd.number} courts copied for WhatsApp!`);
       } else if (e.target.id === 'btnReshuffleRound') {
-        state.rounds.pop();
-        if (generateNextRound()) {
-          renderAll();
+        if (withUndo('re-shuffle', () => {
+          state.rounds.pop();
+          return generateNextRound();
+        })) {
           showToast('Round re-shuffled with current active roster!');
         }
       } else if (e.target.id === 'btnGenNextRound') {
-        if (generateNextRound()) {
-          renderAll();
+        if (withUndo(`Round ${state.rounds.length + 1}`, generateNextRound)) {
           showToast(`Round ${state.rounds.length} generated!`);
         }
       } else if (e.target.id === 'btnSplitNowInline') {
@@ -3094,17 +3479,15 @@
       } else if (e.target.id === 'btnStartFinal4Inline') {
         openModal(
           'Launch Final 4 Championship?',
-          '<p style="margin:0;">This seeds the <strong>Top 4 active players</strong> in each bracket into a final championship match. Your regular-season standings (Outcome #1) remain locked as recorded.</p>',
+          '<p style="margin:0;">This seeds the <strong>Top 4 active players</strong> in each bracket into a final championship match. Your regular-season standings (Outcome #1) remain locked as recorded.</p>' + unfinishedGamesNote(),
           [
             { label: 'Cancel', className: 'btn-outline' },
             { label: 'Launch Final 4', className: 'btn-gold', onClick: launchFinal4 }
           ]
         );
       } else if (e.target.id === 'btnFinishTournament') {
-        state.status = 'completed';
-        saveState();
+        withUndo('finish event', () => { state.status = 'completed'; });
         switchTab('standings');
-        renderAll();
         showToast('Tournament complete! Champions crowned.');
       }
     });
@@ -3118,14 +3501,31 @@
       const m = rnd.matches.find(x => x.id === matchId);
       if (!m) return;
       const key = side === 'A' ? 'scoreA' : 'scoreB';
-      m[key] = newVal === '' ? '' : clamp(Number(newVal), 0, 99);
+      m[key] = newVal === '' ? '' : clamp(Number(newVal), 0, 999);
+      markStarted();
       saveState();
       renderHeader();
       renderPlay();
+      renderTimeBar();
       renderStandings();
     }
 
     document.getElementById('courtsGrid').addEventListener('click', e => {
+      const tool = e.target.closest('[data-void], [data-unvoid], [data-sub-match], [data-score-ok]');
+      if (tool) {
+        const d = tool.dataset;
+        const id = d.void || d.unvoid || d.subMatch || d.scoreOk;
+        const game = state.rounds[state.selectedRoundIndex].matches.find(x => x.id === id);
+        if (!game) return;
+        if (d.subMatch) return openSubModal(id);
+        if (d.scoreOk) {
+          game.scoreOk = `${Number(game.scoreA)}-${Number(game.scoreB)}`;
+          saveState();
+          return renderAll();
+        }
+        withUndo(`${d.void ? 'void' : 'restore'} Court ${game.court}`, () => { game.voided = !!d.void; });
+        return showToast(d.void ? `Court ${game.court} voided. Those players get priority to play next round.` : `Court ${game.court} restored.`);
+      }
       const btn = e.target.closest('[data-score-step]');
       if (!btn) return;
       const matchId = btn.dataset.scoreStep;
@@ -3148,7 +3548,7 @@
       const rnd = state.rounds[state.selectedRoundIndex];
       const m = rnd && rnd.matches.find(x => x.id === matchId);
       if (!m) return;
-      m[side === 'A' ? 'scoreA' : 'scoreB'] = val === '' ? '' : clamp(Number(val), 0, 99);
+      m[side === 'A' ? 'scoreA' : 'scoreB'] = val === '' ? '' : clamp(Number(val), 0, 999);
       saveState();
       // Defer full re-render slightly or update on change so typing 2 digits doesn't steal focus
     });
@@ -3157,6 +3557,16 @@
       const inp = e.target.closest('[data-score-input]');
       if (!inp) return;
       updateMatchScore(inp.dataset.scoreInput, inp.dataset.side, inp.value.trim());
+    });
+
+    document.addEventListener('click', e => {
+      if (e.target.closest('[data-undo]')) return undoLast();
+      const adj = e.target.closest('[data-time-adj]');
+      if (!adj) return;
+      state.config.totalMinutes = clamp(state.config.totalMinutes + Number(adj.dataset.timeAdj), 30, 480);
+      saveState();
+      renderSetup();
+      renderTimeBar();
     });
 
     // Final 4 pairing switcher
@@ -3183,7 +3593,7 @@
     document.getElementById('btnLaunchFinal4FromStandings').addEventListener('click', () => {
       openModal(
         'Launch Final 4 Championship?',
-        '<p style="margin:0;">Generate the Final 4 championship match(es) from the current Top 4 active players in each bracket?</p>',
+        '<p style="margin:0;">Generate the Final 4 championship match(es) from the current Top 4 active players in each bracket?</p>' + unfinishedGamesNote(),
         [
           { label: 'Cancel', className: 'btn-outline' },
           { label: 'Launch Final 4', className: 'btn-gold', onClick: launchFinal4 }
@@ -3208,16 +3618,16 @@
       if (!name) return showToast('Enter a player name.');
       const hasBrackets = state.status === 'brackets' || state.players.some(p => p.bracket === 'gold');
       const bracket = hasBrackets ? document.getElementById('selectLateBracket').value : 'seeding';
-      state.players.push({
-        id: 'p' + state.nextPlayerSeq++,
-        name,
-        active: true,
-        bracket,
-        rating: 3.000
+      withUndo(`add ${name}`, () => {
+        state.players.push({
+          id: 'p' + state.nextPlayerSeq++,
+          name,
+          active: true,
+          bracket,
+          rating: 3.000
+        });
       });
       inp.value = '';
-      saveState();
-      renderAll();
       showToast(`${name} added for the next round!`);
     });
 
@@ -3225,18 +3635,21 @@
       const toggleBtn = e.target.closest('[data-toggle-active]');
       if (toggleBtn) {
         const p = playerById(toggleBtn.dataset.toggleActive);
-        p.active = !p.active;
-        saveState();
-        renderAll();
-        showToast(p.active ? `${p.name} re-activated for next round.` : `${p.name} dropped (past games preserved).`);
+        withUndo(p.active ? `drop ${p.name}` : `re-activate ${p.name}`, () => {
+          p.active = !p.active;
+          if (p.active && state.status === 'brackets') placeUnbracketed(computeStats(false).stats);
+        });
+        const latest = state.rounds[state.rounds.length - 1];
+        const open = latest && latest.matches.find(m => !m.voided && !hasFullScore(m) && playersInMatch(m).includes(p.id));
+        if (p.active) showToast(`${p.name} re-activated for next round.`);
+        else if (open) showToast(`${p.name} dropped, but is still on Court ${open.court}. Sub them on the Courts tab.`);
+        else showToast(`${p.name} dropped (past games preserved).`);
         return;
       }
       const swapBtn = e.target.closest('[data-swap-bracket]');
       if (swapBtn) {
         const p = playerById(swapBtn.dataset.swapBracket);
-        p.bracket = p.bracket === 'gold' ? 'silver' : 'gold';
-        saveState();
-        renderAll();
+        withUndo(`move ${p.name}`, () => { p.bracket = p.bracket === 'gold' ? 'silver' : 'gold'; });
         showToast(`${p.name} moved to ${p.bracket === 'gold' ? 'Gold' : 'Silver'} bracket.`);
       }
     });
@@ -3282,6 +3695,8 @@
                 if (!parsed || !Array.isArray(parsed.players) || !parsed.config) throw new Error('Invalid');
                 state = Object.assign(defaultState(), parsed);
                 saveState();
+                clearUndo();
+                resetTimerForNewRound(false);
                 renderAll();
                 showToast('Tournament backup loaded!');
               } catch (err) {
@@ -3303,10 +3718,11 @@
             label: 'Reset Scores (Keep Roster)',
             className: 'btn-gold',
             onClick: () => {
-              stopTimerInterval();
-              timer.running = false;
+              pauseTimer();
+              clearUndo();
               state.status = 'setup';
               state.rounds = [];
+              state.startedAt = null;
               state.selectedRoundIndex = 0;
               state.players.forEach(p => { p.active = true; p.bracket = 'seeding'; p.rating = 3.000; });
               saveState();
@@ -3319,8 +3735,8 @@
             label: 'Full Factory Reset',
             className: 'btn-danger',
             onClick: () => {
-              stopTimerInterval();
-              timer.running = false;
+              pauseTimer();
+              clearUndo();
               state = defaultState();
               saveState();
               switchTab('setup');
@@ -3347,7 +3763,7 @@
         </div>
         <div class="guide-step">
           <strong>3. Running the Timer &amp; Score Entry</strong>
-          Use the sticky top timer for <em>Changeover</em> (2m default for slow movers) and <em>Match Play</em>. Pause anytime or tap <em>+1m</em>. At 0:00 the buzzer sounds: players <strong>finish the current rally</strong>, ties are allowed, and you enter scores on the Courts tab.
+          Use the sticky top timer for <em>Changeover</em> (2m default for slow movers) and <em>Match Play</em>. Pause anytime or tap <em>+1m</em>. The Courts tab shows how many more rounds fit; use <em>±15 min</em> if your court time changes. Tapped the wrong thing? Use <em>Undo</em>. At 0:00 the buzzer sounds: players <strong>finish the current rally</strong>, ties are allowed, and you enter scores on the Courts tab.
         </div>
         <div class="guide-step">
           <strong>4. Dynamic Gold &amp; Silver Split + Crossover Court</strong>
@@ -3359,7 +3775,7 @@
         </div>
         <div class="guide-step">
           <strong>6. Real-World Chaos (Dropouts, Breathers &amp; Late Arrivals)</strong>
-          Go to the <em>Players</em> tab anytime to drop an injured player (their past games stay intact for everyone else), add a late arrival, or re-activate someone. If you already generated a round before someone dropped, tap <em>Re-Shuffle</em> before entering scores. If a bracket drops under 4 active players, the app auto-rebalances or merges so nobody gets stranded.
+          Go to the <em>Players</em> tab anytime to drop an injured player (their past games stay intact for everyone else), add a late arrival, or re-activate someone. If you already generated a round before someone dropped, tap <em>Re-Shuffle</em> before entering scores. If someone gets hurt mid-round, use <em>Sub Player</em> or <em>Void Game</em> on their court. Use <em>Void Game</em> too if you lose a court. If a bracket drops under 4 active players, the app auto-rebalances or merges so nobody gets stranded.
         </div>
         <div class="guide-step" style="margin-bottom:0;">
           <strong>7. Two Measured Outcomes: Standings + Final 4</strong>
@@ -3381,9 +3797,31 @@
     });
 
     // ==================== INIT ====================
-    loadState();
-    resetTimerForNewRound(false);
+    const pendingSnapshot = loadState();
+    let savedTimer = null;
+    try { savedTimer = JSON.parse(localStorage.getItem(TIMER_KEY)); } catch (e) { /* ignore */ }
+    if (savedTimer && state.status !== 'setup') restoreTimer(savedTimer);
+    else resetTimerForNewRound(false);
     renderAll();
+    if (pendingSnapshot) {
+      openModal('Open the Shared Tournament?',
+        `<p style="margin:0;">This device already has <strong>${escapeHtml(state.title)}</strong> (${state.rounds.length} rounds). Opening <strong>${escapeHtml(pendingSnapshot.title)}</strong> (${pendingSnapshot.rounds.length} rounds) will replace it.</p>`,
+        [
+          { label: 'Keep Mine', className: 'btn-lime', onClick: clearSnapshotHash },
+          {
+            label: 'Replace With Shared',
+            className: 'btn-danger',
+            onClick: () => {
+              useSnapshot(pendingSnapshot);
+              renderAll();
+              switchTab(state.status === 'setup' ? 'setup' : 'play');
+            }
+          }
+        ]);
+    }
+    window.addEventListener('hashchange', () => {
+      if (window.location.hash.startsWith('#state=')) window.location.reload();
+    });
     if (state.status !== 'setup') {
       switchTab('play');
     }
