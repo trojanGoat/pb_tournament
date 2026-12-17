@@ -15,3 +15,7 @@ It's one file with nothing to install. Download `index.html` and open it in a br
 Generated with Gemini Neon in under 10 minutes, then run through simulations of real-world cases.
 
 More of my AI projects: [jorgerazon.com](https://jorgerazon.com)
+
+## License
+
+[MIT](LICENSE)
