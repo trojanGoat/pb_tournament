@@ -272,6 +272,32 @@
     .tbtn-ghost { background: rgba(255,255,255,0.12); color: #fff; }
     .tbtn-ghost:hover { background: rgba(255,255,255,0.2); }
 
+    .court-time { flex: none; padding-right: 14px; border-right: 1px solid rgba(255,255,255,0.22); }
+    .court-time .timer-phase-label, .court-time .timer-rule-note { white-space: nowrap; }
+    .court-clock { font-variant-numeric: tabular-nums; font-size: 34px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.1; color: #fff; }
+    .timer-strip.level-warn .court-clock, .timer-strip.level-warn .timer-advice { color: #fcd34d; }
+    .timer-strip.level-late .court-clock, .timer-strip.level-late .timer-advice { color: #fca5a5; }
+    .timer-left { flex: 1 1 420px; min-width: 0; }
+    .timer-meta { min-width: 0; }
+    .timer-now { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    .timer-advice { font-size: 13px; font-weight: 700; color: #fff; }
+    body.tv-mode .court-clock { font-size: 60px; }
+    body.tv-mode .timer-clock { font-size: 40px; }
+    body.tv-mode .timer-advice { font-size: 18px; }
+    @media (max-width: 520px) {
+      .timer-strip { padding: 8px 12px; }
+      .timer-clock { font-size: 22px; }
+      .court-clock { font-size: 29px; }
+      .court-time { padding-right: 10px; }
+      .timer-left { gap: 10px; flex-basis: 100%; }
+      .timer-advice { font-size: 12px; }
+      .timer-controls { gap: 5px; }
+      .tbtn { padding: 6px 9px; min-height: 34px; }
+      .tb-word { display: none; }
+      .tb-word + .note-dot { display: none; }
+      .tbtn { padding: 6px 7px; font-size: 11px; }
+    }
+
     /* Main Container */
     .main-wrap {
       max-width: 1040px;
@@ -501,6 +527,8 @@
       gap: 7px;
       margin-top: 10px;
     }
+.lvl-tag { border: 1px solid var(--border, #ccc); background: transparent; color: inherit; opacity: .55; font-size: .72em; padding: 1px 6px; border-radius: 999px; cursor: pointer; }
+    .lvl-tag.set { opacity: 1; font-weight: 600; }
     .p-chip {
       display: inline-flex;
       align-items: center;
@@ -1061,17 +1089,26 @@
   <section class="timer-strip hidden" id="timerStrip" aria-label="Round timer">
     <div class="timer-inner">
       <div class="timer-left">
-        <div class="timer-clock" id="timerDisplay">12:00</div>
+        <div class="court-time">
+          <div class="timer-phase-label">Court time left</div>
+          <div class="court-clock" id="courtClock">2:00:00</div>
+          <div class="timer-rule-note" id="courtEnds"></div>
+        </div>
         <div class="timer-meta">
-          <div class="timer-phase-label" id="timerPhaseLabel">MATCH PLAY</div>
-          <div class="timer-rule-note" id="timerRuleNote">Ties allowed • Finish current rally at 0:00</div>
+          <div class="timer-phase-label" id="timerPhaseLabel"></div>
+          <div class="timer-now">
+            <div class="timer-clock" id="timerDisplay">12:00</div>
+            <div class="timer-rule-note" id="timerRuleNote"></div>
+          </div>
+          <div class="timer-advice" id="timerAdvice"></div>
         </div>
       </div>
       <div class="timer-controls">
         <button class="tbtn tbtn-play" id="btnTimerToggle">▶ Start</button>
-        <button class="tbtn tbtn-ghost" id="btnTimerPlus1">+1m</button>
+        <button class="tbtn tbtn-ghost" id="btnEndRound" title="Stop play now and enter scores">⏹ End<span class="tb-word"> Round</span></button>
+        <button class="tbtn tbtn-ghost" id="btnTimerPlus1" title="Add a minute to this round">+1m</button>
         <button class="tbtn tbtn-ghost" id="btnTimerPhase">⇄ Changeover</button>
-        <button class="tbtn tbtn-ghost" id="btnTimerReset">↺ Reset</button>
+        <button class="tbtn tbtn-ghost" id="btnTimerReset" title="Reset this clock">↺ <span class="tb-word">Reset</span></button>
         <button class="tbtn tbtn-ghost" id="btnTimerSound" title="Toggle buzzer sound">🔊 On</button>
       </div>
     </div>
@@ -1103,7 +1140,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">1. Event &amp; Roster</h2>
-              <p class="card-sub">Everyone starts at 3.000 Mini-DUPR. Add players below.</p>
+              <p class="card-sub">Add players below. Tap a player's level tag to give your best guess of their level; untagged players start at 3.0.</p>
             </div>
             <span class="badge badge-seeding" id="setupPlayerCountBadge">0 Players</span>
           </div>
@@ -1116,7 +1153,7 @@
           <div class="field">
             <label for="inputQuickAdd">Add Player (or paste comma / newline list)</label>
             <div style="display:flex; gap:8px;">
-              <input type="text" id="inputQuickAdd" class="input" placeholder="e.g. Alex, Jordan, Sam..." />
+              <input type="text" id="inputQuickAdd" class="input" placeholder="e.g. Alex, Jordan 3.5, Sam..." />
               <button class="btn btn-primary" id="btnAddPlayer" type="button">Add</button>
             </div>
           </div>
@@ -1124,6 +1161,7 @@
           <div class="btn-row" style="margin-bottom:8px;">
             <button class="btn btn-outline btn-sm" id="btnSample12" type="button">Load 12 Players</button>
             <button class="btn btn-outline btn-sm" id="btnSample16" type="button">Load 16 Players</button>
+            <button class="btn btn-outline btn-sm" id="btnSample32" type="button">Load 32 Players</button>
             <button class="btn btn-outline btn-sm" id="btnClearRoster" type="button">Clear</button>
           </div>
 
@@ -1363,7 +1401,6 @@
           </div>
           <button class="btn btn-outline btn-sm" id="btnEnterTvBracket" type="button">📺 Big-Screen View</button>
         </div>
-        <div id="bracketClock" style="font-size:14px; margin-bottom:10px;"></div>
         <div class="br-track" id="bracketTrack" tabindex="0" aria-label="Rounds from start to Final 4"></div>
       </div>
       <div id="bracketStats" class="grid-2"></div>
@@ -1437,7 +1474,7 @@
         <div class="field" id="lateArrivalBox">
           <label for="inputLatePlayer">Add Late Arrival</label>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <input type="text" id="inputLatePlayer" class="input" placeholder="Player name" style="flex:1; min-width:160px;" />
+            <input type="text" id="inputLatePlayer" class="input" placeholder="Player name (optional level, e.g. Sam 3.5)" style="flex:1; min-width:160px;" />
             <select id="selectLateBracket" class="select hidden" style="width:140px;">
               <option value="silver">Silver Bracket</option>
               <option value="gold">Gold Bracket</option>
@@ -1573,7 +1610,7 @@
     'use strict';
 
     // Semantic version: major.minor.patch (breaking change . new feature . fix)
-    const APP_VERSION = '1.1.0';
+    const APP_VERSION = '1.2.0';
     document.querySelectorAll('[data-app-version]').forEach(el => { el.textContent = 'v' + APP_VERSION; });
 
     const STORAGE_KEY = 'pb_scramble_v1';
@@ -1586,6 +1623,14 @@
     const SAMPLE_16 = [
       ...SAMPLE_12,
       'Drew N.', 'Blake V.', 'Reese G.', 'Cameron F.'
+    ];
+    // Profiles for simulations are in sim/players.json
+    const SAMPLE_32 = [
+      ...SAMPLE_16,
+      'Harper J.', 'Rowan E.', 'Emerson Y.', 'Sage O.',
+      'Finley A.', 'Dakota Z.', 'Hayden I.', 'Peyton U.',
+      'Logan Q.', 'Kendall X.', 'Marlowe B.', 'Ellis R.',
+      'Tatum S.', 'Lennon H.', 'Monroe T.', 'Phoenix C.'
     ];
 
     function defaultState() {
@@ -1751,7 +1796,7 @@
         undoStack.pop();
         saveUndo();
         saveState();
-        if (roundsChanged || step.label === 'finish event') restoreTimer(step.clock);
+        if (roundsChanged || ['finish event', 'end round'].includes(step.label)) restoreTimer(step.clock);
         renderAll();
         if (state.status === 'setup') switchTab('setup');
         showToast('Undone: ' + step.label);
@@ -1884,7 +1929,7 @@
       const justArrived = {};
 
       for (const p of state.players) {
-        ratings[p.id] = 3.000;
+        ratings[p.id] = p.start || 3.000;
         partners[p.id] = {};
         opponents[p.id] = {};
         byeCounts[p.id] = 0;
@@ -2117,7 +2162,7 @@
       const numPods = Math.floor(playing.length / 4);
       if (numPods === 0) return { matches: [], byes: byes.map(p => p.id) };
 
-      const isFirstRound = roundIdx === 0;
+      const isFirstRound = roundIdx === 0 && !poolPlayers.some(p => p.start); // with starting ratings, even round 1 can be balanced
       let bestAssignment = null;
       let bestTotalCost = Infinity;
       const iterations = numPods === 1 ? 1 : 140;
@@ -2549,7 +2594,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
       syncTimer();
-      renderTimeBar();
+      renderTimer();
       keepScreenOn();
     });
 
@@ -2579,7 +2624,7 @@
       return off > 0 ? { text: `${off} min behind`, color: '#b45309' } : { text: `${-off} min ahead`, color: '#15803d' };
     }
 
-    // Where the event stands in real time: court time left, rounds that still fit, and the plan in words
+    // Where the event stands in real time: rounds that still fit, and what the director should do next
     function scheduleOutlook() {
       const c = state.config;
       const n = state.rounds.length;
@@ -2590,29 +2635,37 @@
       const slot = c.roundMinutes + c.changeoverMinutes;
       const afterThis = left - current;
       const fit = Math.max(0, Math.floor((afterThis - (c.reserveFinal4 ? slot : 0)) / slot + 1e-6));
-      const finalFits = afterThis >= slot;
+      const finalFits = afterThis >= slot - 1e-6;
+      const courtEnd = Date.now() + left * 60000;
+      const finalBy = clockTime(courtEnd - slot * 60000);
+      const more = k => `${k} more round${k === 1 ? '' : 's'}`;
 
-      let plan;
-      if (latest && latest.phase === 'final4') plan = 'Final 4 in progress';
-      else if (n === 0) plan = `${planned} round${planned === 1 ? '' : 's'} planned${c.reserveFinal4 ? ', then Final 4' : ''}`;
-      else if (left <= 0) plan = 'Wrap up: finish scores and read out the standings';
-      else if (n >= planned && fit >= 1) plan = `All ${planned} planned rounds are in. Time for ${fit} extra${c.reserveFinal4 ? ', or go to Final 4' : ''}`;
-      else if (fit >= 1) plan = `${fit} more round${fit === 1 ? '' : 's'} after this one${c.reserveFinal4 ? ', then Final 4' : ''}`;
-      else if (c.reserveFinal4 && finalFits) plan = 'Last regular round, then Final 4';
-      else plan = c.reserveFinal4 ? 'Last round: no time for a Final 4, standings decide it' : 'Last round';
-
-      const ends = state.startedAt
-        ? ` (ends ${clockTime(state.startedAt + c.totalMinutes * 60000)})`
-        : ' (clock starts with the first timer or score)';
-      const time = left > 0 ? `${Math.ceil(left)} min left` : `${Math.ceil(-left)} min over`;
-      const sched = scheduleStatus();
-      const progress = n === 0 || latest.phase === 'final4' ? ''
-        : `Round ${n}${n > planned ? ` (${planned} planned)` : ` of ${planned}`}`
-          + (sched ? ` • <strong style="color:${sched.color || 'inherit'};">${sched.text}</strong>` : '') + '<br>';
-      return {
-        planned, fit, current, slot, finalFits,
-        html: `${progress}⏳ <strong>${time}</strong><span class="muted">${ends}</span><br><strong>${plan}</strong>`
-      };
+      let plan, level = '';
+      if (n === 0) {
+        plan = `${planned} round${planned === 1 ? '' : 's'} planned${c.reserveFinal4 ? ', then Final 4' : ''}`;
+      } else if (left <= 0) {
+        plan = 'Court time is up: finish scores and read out the standings';
+        level = 'late';
+      } else if (latest.phase === 'final4' || !c.reserveFinal4) {
+        if (current > left) {
+          plan = `Won't finish in time: stop play by ${clockTime(courtEnd)}`;
+          level = 'late';
+        } else if (latest.phase === 'final4') plan = 'Final 4 in progress';
+        else plan = fit >= 1 ? `Time for ${more(fit)} after this` : 'Last round';
+      } else if (fit >= 1) {
+        plan = n >= planned ? `Planned rounds done: go to Final 4, or play up to ${fit} extra`
+          : `Time for ${more(fit)}, then Final 4`;
+      } else if (finalFits) {
+        plan = current > 0 ? `Final 4 is next: start it by ${finalBy}` : `Start the Final 4 now (latest ${finalBy})`;
+        level = 'warn';
+      } else if (current > 0 && left > slot) {
+        plan = `End this round by ${finalBy} to fit the Final 4`;
+        level = 'late';
+      } else {
+        plan = 'Not enough time for a full Final 4: standings decide it';
+        level = 'late';
+      }
+      return { planned, fit, current, slot, finalFits, left, plan, level };
     }
 
     function clockTime(ms) {
@@ -2620,20 +2673,23 @@
     }
 
     function renderTimeBar() {
-      const unknown = !state.startedAt && state.rounds.length > 1;
-      const show = state.rounds.length > 0 && state.status !== 'setup' && state.status !== 'completed' && !unknown;
-      const html = show || state.status === 'setup' ? scheduleOutlook().html : '';
+      const show = state.status !== 'setup' && state.status !== 'completed' && state.rounds.length > 0;
       document.getElementById('timeBar').classList.toggle('hidden', !show);
-      ['timeBarText', 'bracketClock'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el.dataset.html !== html) {
-          el.dataset.html = html;
-          el.innerHTML = html;
-        }
-      });
+      document.getElementById('timeBarText').textContent = `Court booked for ${state.config.totalMinutes} min${state.startedAt ? `, until ${clockTime(state.startedAt + state.config.totalMinutes * 60000)}` : ''}. Changed?`;
     }
+
+    function formatCourtTime(minutes) {
+      const secs = Math.abs(minutes >= 0 ? Math.ceil(minutes * 60 - 1e-6) : Math.floor(minutes * 60));
+      const h = Math.floor(secs / 3600);
+      const rest = formatClock(secs % 3600);
+      return (minutes < 0 ? '−' : '') + (h ? `${h}:${rest}` : rest);
+    }
+
+    // Court clock keeps moving even while the round clock is paused
     setInterval(() => {
-      renderTimer();
+      if (state.status !== 'setup' && state.status !== 'completed') renderTimer();
+    }, 1000);
+    setInterval(() => {
       if (document.getElementById('view-bracket').classList.contains('active')) renderBracket();
     }, 15000);
 
@@ -2653,27 +2709,60 @@
       }
 
       document.getElementById('timerDisplay').textContent = formatClock(timer.secondsLeft);
-      const phaseLabel = document.getElementById('timerPhaseLabel');
-      const ruleNote = document.getElementById('timerRuleNote');
-      if (timer.phase === 'changeover') {
-        phaseLabel.textContent = 'CHANGEOVER — ROTATE COURTS';
-        ruleNote.textContent = 'Auto-switches to ' + state.config.roundMinutes + 'm Match Play at 0:00';
-      } else if (timer.secondsLeft === 0) {
-        phaseLabel.textContent = 'TIME EXPIRED — FINISH RALLY';
-        ruleNote.textContent = 'Ties allowed • Enter final scores below';
-      } else {
-        phaseLabel.textContent = `MATCH PLAY (${ruleLabel().toUpperCase()})`;
-        ruleNote.textContent = 'Ties allowed • Finish current rally at 0:00';
-      }
+      const n = state.rounds.length;
+      const latest = state.rounds[n - 1];
+      const o = scheduleOutlook();
+      const done = state.status === 'completed';
+      const allIn = !!latest && latest.matches.every(isGameDone);
+      const unknown = !state.startedAt && n > 1; // saved by an older version: start time not recorded
+      const setText = (id, text) => {
+        const el = document.getElementById(id);
+        if (el.textContent !== text) el.textContent = text;
+      };
+      const setHtml = (id, html) => { // fixed strings only, no player names
+        const el = document.getElementById(id);
+        if (el.dataset.html !== html) {
+          el.dataset.html = html;
+          el.innerHTML = html;
+        }
+      };
+      if (allIn) strip.classList.remove('phase-expired');
 
+      // Left: court time
+      const courtEnd = state.startedAt + state.config.totalMinutes * 60000;
+      setText('courtClock', done ? 'Done' : (unknown ? '--:--' : formatCourtTime(o.left)));
+      setText('courtEnds', done || unknown ? '' : (state.startedAt ? `${o.left < 0 ? 'Ended' : 'Ends'} ${clockTime(courtEnd)}` : 'Not started'));
+      strip.classList.remove('level-warn', 'level-late');
+      if (o.level && !done && !unknown) strip.classList.add('level-' + o.level);
+
+      // Beside it: what's happening now, the round clock, and what to do next
+      const round = !latest ? '' : (latest.phase === 'final4' ? 'Final 4' : `Round ${n}${n > o.planned ? ` (${o.planned} planned)` : ` of ${o.planned}`}`);
+      let now, note = '';
+      if (done) now = 'Event complete';
+      else if (allIn) now = 'All scores in';
+      else if (timer.phase === 'changeover') {
+        now = 'Changeover';
+        note = timer.running ? 'then play starts' : 'paused';
+      } else if (timer.secondsLeft === 0) {
+        now = "Time's up";
+        note = 'enter scores';
+      } else {
+        now = `Playing<span class="tb-word"> (${ruleLabel()})</span>`;
+        note = timer.running ? '<span class="tb-word">left in this round</span>' : (state.startedAt ? 'paused' : 'press Start when play begins');
+      }
       const sched = scheduleStatus();
-      if (sched) ruleNote.textContent = sched.text + ' • ' + ruleNote.textContent;
+      setHtml('timerPhaseLabel', done ? now : `${round} • ${now}`);
+      setHtml('timerRuleNote', [note, sched ? sched.text : ''].filter(Boolean).join('<span class="note-dot"> • </span>'));
+      setText('timerAdvice', done || unknown ? '' : o.plan);
+      document.getElementById('timerDisplay').classList.toggle('hidden', done || allIn);
+      document.querySelector('.timer-controls').classList.toggle('hidden', done);
+      document.getElementById('btnEndRound').classList.toggle('hidden', !state.startedAt || allIn || timer.phase !== 'play' || timer.secondsLeft === 0);
 
       const btnToggle = document.getElementById('btnTimerToggle');
       btnToggle.textContent = timer.running ? '⏸ Pause' : '▶ Start';
       btnToggle.className = 'tbtn ' + (timer.running ? 'tbtn-pause' : 'tbtn-play');
-      document.getElementById('btnTimerPhase').textContent = timer.phase === 'changeover' ? '⇄ Match Play' : '⇄ Changeover';
-      document.getElementById('btnTimerSound').textContent = timer.soundOn ? '🔊 On' : '🔇 Muted';
+      document.getElementById('btnTimerPhase').textContent = timer.phase === 'changeover' ? '⇄ Play' : '⇄ Changeover';
+      document.getElementById('btnTimerSound').innerHTML = timer.soundOn ? '🔊 <span class="tb-word">On</span>' : '🔇 <span class="tb-word">Muted</span>';
     }
 
     // ==================== RENDERING ====================
@@ -2762,6 +2851,7 @@
       chipsEl.innerHTML = state.players.map(p => `
         <span class="p-chip">
           <span>${escapeHtml(p.name)}</span>
+          ${isLive ? '' : `<button type="button" class="lvl-tag${p.start ? ' set' : ''}" data-level-player="${p.id}" title="Your guess of their level: tap to change" aria-label="Level for ${escapeHtml(p.name)}: ${levelLabel(p.start)}">${levelLabel(p.start)}</button>`}
           ${isLive ? '' : `<button type="button" data-remove-player="${p.id}" aria-label="Remove ${escapeHtml(p.name)}">×</button>`}
         </span>
       `).join('');
@@ -3116,7 +3206,7 @@
       const all = state.rounds;
       const regular = all.filter(r => r.phase !== 'final4');
       const history = {}, places = [];
-      state.players.forEach(p => { history[p.id] = [3]; });
+      state.players.forEach(p => { history[p.id] = [p.start || 3]; });
       let lastGp = {};
       try {
         regular.forEach((r, i) => {
@@ -3501,7 +3591,10 @@
     // ==================== DYNAMIC BRACKET SPLIT MODAL ====================
     function openBracketSplitModal() {
       const { stats } = computeStats(false);
+      // With starting ratings the live rating knows more than two rounds of points, so it decides the split
+      const rated = state.players.some(p => p.start);
       const activeRanked = rankPlayers(state.players.filter(p => p.active), stats);
+      if (rated) activeRanked.sort((a, b) => stats[b.id].rating - stats[a.id].rating);
       // Ideal split: aim for even halves, preferring a multiple of 4 in Gold when n >= 12
       let goldCount = Math.ceil(activeRanked.length / 2);
       if (activeRanked.length === 14) goldCount = 8;
@@ -3589,7 +3682,6 @@
       });
       if (tabName === 'share') renderShare();
       if (tabName === 'bracket') {
-        renderTimeBar();
         renderBracket();
         const track = document.getElementById('bracketTrack');
         const now = track.querySelector('.now') || track.querySelector('.final');
@@ -3601,16 +3693,23 @@
     }
 
     // ==================== EVENT WIRING ====================
+    // "Alex M. 3.4" means Alex M. starts at 3.4. The decimal point is required, so "Court 3" stays a name.
+    function parsePlayer(text) {
+      const hit = text.match(/^(.*\S)\s+([2-7]\.\d{1,3})$/);
+      return hit ? { name: hit[1], start: clamp(Number(hit[2]), 2, 5.5) } : { name: text };
+    }
+
     function addPlayersFromInput(rawText) {
       const names = rawText.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
       if (names.length === 0) return;
-      names.forEach(name => {
+      names.map(parsePlayer).forEach(({ name, start }) => {
         state.players.push({
           id: 'p' + state.nextPlayerSeq++,
           name,
           active: true,
           bracket: 'seeding',
-          rating: 3.000
+          start,
+          rating: start || 3.000
         });
       });
       saveState();
@@ -3665,6 +3764,15 @@
       showToast('Loaded 16-player sample roster.');
     });
 
+    document.getElementById('btnSample32').addEventListener('click', () => {
+      if (state.status !== 'setup') return showToast('Reset event first to change sample roster.');
+      state.players = SAMPLE_32.map((name, i) => ({ id: 'p' + (i + 1), name, active: true, bracket: 'seeding', rating: 3.000 }));
+      state.nextPlayerSeq = 33;
+      saveState();
+      renderAll();
+      showToast('Loaded 32-player sample roster.');
+    });
+
     document.getElementById('btnClearRoster').addEventListener('click', () => {
       if (state.status !== 'setup') return showToast('Reset event first to clear roster.');
       state.players = [];
@@ -3672,7 +3780,26 @@
       renderAll();
     });
 
+    // The director's guess of each player's level. Only seeds the ratings: games decide everything after that.
+    const LEVELS = [null, 2.5, 3.0, 3.5, 4.0, 4.5];
+    function levelLabel(v) {
+      if (!v) return 'Level ?';
+      return ({ 2.5: 'New 2.5', 3: 'Casual 3.0', 3.5: 'Regular 3.5', 4: 'Strong 4.0', 4.5: 'Elite 4.5' })[v] || v.toFixed(1);
+    }
+
     document.getElementById('setupRosterChips').addEventListener('click', e => {
+      const tag = e.target.closest('[data-level-player]');
+      if (tag && state.status === 'setup') {
+        const p = state.players.find(x => x.id === tag.dataset.levelPlayer);
+        if (!p) return;
+        const i = LEVELS.indexOf(p.start || null);
+        const next = i < 0 ? LEVELS.find(v => v && v > p.start) || null : LEVELS[(i + 1) % LEVELS.length];
+        if (next) p.start = next; else delete p.start;
+        p.rating = p.start || 3.000;
+        saveState();
+        renderAll();
+        return;
+      }
       const btn = e.target.closest('[data-remove-player]');
       if (!btn || state.status !== 'setup') return;
       state.players = state.players.filter(p => p.id !== btn.dataset.removePlayer);
@@ -3747,7 +3874,7 @@
       if (withUndo('start event', () => {
         state.status = 'seeding';
         state.rounds = [];
-        state.players.forEach(p => { p.active = true; p.bracket = 'seeding'; p.rating = 3.000; });
+        state.players.forEach(p => { p.active = true; p.bracket = 'seeding'; p.rating = p.start || 3.000; });
         return generateNextRound();
       })) {
         switchTab('play');
@@ -3759,6 +3886,14 @@
 
     // Timer Controls
     document.getElementById('btnTimerToggle').addEventListener('click', toggleTimer);
+    document.getElementById('btnEndRound').addEventListener('click', () => {
+      withUndo('end round', () => {
+        pauseTimer();
+        timer.secondsLeft = 0;
+      });
+      playBuzzer();
+      showToast('Round ended. Enter the scores as they stand.');
+    });
     document.getElementById('btnTimerPlus1').addEventListener('click', () => {
       setTimerLeft(timer.secondsLeft + 60);
       renderTimer();
@@ -3850,7 +3985,7 @@
       saveState();
       renderHeader();
       renderPlay();
-      renderTimeBar();
+      renderTimer();
       renderStandings();
     }
 
@@ -3918,8 +4053,7 @@
       if (!adj) return;
       state.config.totalMinutes = clamp(state.config.totalMinutes + Number(adj.dataset.timeAdj), 30, 480);
       saveState();
-      renderSetup();
-      renderTimeBar();
+      renderAll();
     });
 
     // Final 4 pairing switcher
@@ -3971,7 +4105,7 @@
     // Players Mgmt (Late Arrivals, Dropouts, Bracket Swaps)
     document.getElementById('btnAddLatePlayer').addEventListener('click', () => {
       const inp = document.getElementById('inputLatePlayer');
-      const name = inp.value.trim();
+      const { name, start } = parsePlayer(inp.value.trim());
       if (!name) return showToast('Enter a player name.');
       const hasBrackets = state.status === 'brackets' || state.players.some(p => p.bracket === 'gold');
       const bracket = hasBrackets ? document.getElementById('selectLateBracket').value : 'seeding';
@@ -3981,7 +4115,8 @@
           name,
           active: true,
           bracket,
-          rating: 3.000
+          start,
+          rating: start || 3.000
         });
       });
       inp.value = '';
@@ -4081,7 +4216,7 @@
               state.rounds = [];
               state.startedAt = null;
               state.selectedRoundIndex = 0;
-              state.players.forEach(p => { p.active = true; p.bracket = 'seeding'; p.rating = 3.000; });
+              state.players.forEach(p => { p.active = true; p.bracket = 'seeding'; p.rating = p.start || 3.000; });
               saveState();
               switchTab('setup');
               renderAll();
@@ -4115,12 +4250,12 @@
           Add everyone's name (paste a comma or line-separated list). Set your total reserved court time and court count, then tap <em>Auto-Optimize Game Time</em> to get a recommended game length. Pick how games end: when time runs out, at a target score (win by 2), or a hard stop such as hard 9 or hard 11.
         </div>
         <div class="guide-step">
-          <strong>2. Seeding Rounds (Everyone Starts Equal at 3.000)</strong>
-          Tap <em>Start Tournament</em>. Round 1 shuffles partners randomly. Round 2+ uses live Mini-DUPR ratings to make every court tight while avoiding repeat partners.
+          <strong>2. Seeding Rounds (Your Level Guess, or 3.000)</strong>
+          Optionally tap each player's level tag (New, Casual, Regular, Strong) or type a level after the name, like <em>Sam 3.5</em>. A rough guess is fine: in testing it halved the skill gap in round 1 and sorted Gold and Silver far better, even with everyone guessed a little low. Untagged players start at 3.000. Tap <em>Start Tournament</em>. Without any levels, round 1 shuffles partners randomly; with them, round 1 is already balanced. Round 2+ uses live Mini-DUPR ratings to make every court tight while avoiding repeat partners.
         </div>
         <div class="guide-step">
           <strong>3. Running the Timer &amp; Score Entry</strong>
-          Use the sticky top timer for <em>Changeover</em> (2m default for slow movers) and <em>Match Play</em>. Pause anytime or tap <em>+1m</em>. Start the clock once for round 1; after that each new round starts its own changeover and game clock. The app compares real time with the plan and shows if you're ahead or behind, and the Courts tab shows how many more rounds fit; use <em>±15 min</em> if your court time changes. Tapped the wrong thing? Use <em>Undo</em>. At 0:00 the buzzer sounds: players <strong>finish the current rally</strong>, ties are allowed, and you enter scores on the Courts tab.
+          Use the sticky top timer for <em>Changeover</em> (2m default for slow movers) and <em>Match Play</em>. Pause anytime or tap <em>+1m</em>. Start the clock once for round 1; after that each new round starts its own changeover and game clock. The big clock at the top left is your <strong>court time left</strong>. Beside it you see the current round, whether you're ahead or behind, and what to do next, such as the latest time to start the Final 4. Running late? <em>End Round</em> stops play so you can enter the scores as they stand. On the Courts tab, use <em>±15 min</em> if your court time changes. Tapped the wrong thing? Use <em>Undo</em>. At 0:00 the buzzer sounds: players <strong>finish the current rally</strong>, ties are allowed, and you enter scores on the Courts tab.
         </div>
         <div class="guide-step">
           <strong>4. Dynamic Gold &amp; Silver Split + Crossover Court</strong>
