@@ -527,7 +527,8 @@
       gap: 7px;
       margin-top: 10px;
     }
-.lvl-tag { border: 1px solid var(--border, #ccc); background: transparent; color: inherit; opacity: .55; font-size: .72em; padding: 1px 6px; border-radius: 999px; cursor: pointer; }
+.stepper :disabled { opacity: .45; cursor: not-allowed; }
+    .lvl-tag { border: 1px solid var(--border, #ccc); background: transparent; color: inherit; opacity: .55; font-size: .72em; padding: 1px 6px; border-radius: 999px; cursor: pointer; }
     .lvl-tag.set { opacity: 1; font-weight: 600; }
     .p-chip {
       display: inline-flex;
@@ -1209,6 +1210,22 @@
             </div>
           </div>
 
+          <div class="grid-2" style="margin-bottom:4px;">
+            <div class="field" style="margin-bottom:0;">
+              <label for="cfgOutBy">Courts Empty By (optional)</label>
+              <input type="time" id="cfgOutBy" class="input" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="cfgWrapUp">Wrap-Up Time (min)</label>
+              <div class="stepper">
+                <button type="button" data-step="cfgWrapUp" data-delta="-5">−</button>
+                <input type="number" id="cfgWrapUp" value="5" min="5" max="30" />
+                <button type="button" data-step="cfgWrapUp" data-delta="5">+</button>
+              </div>
+            </div>
+          </div>
+          <p class="card-sub" id="outByNote" style="margin:0 0 12px;"></p>
+
           <div class="field">
             <label for="cfgGameMode">How Does a Game End?</label>
             <select id="cfgGameMode" class="select">
@@ -1610,7 +1627,7 @@
     'use strict';
 
     // Semantic version: major.minor.patch (breaking change . new feature . fix)
-    const APP_VERSION = '1.3.0';
+    const APP_VERSION = '1.4.0';
     document.querySelectorAll('[data-app-version]').forEach(el => { el.textContent = 'v' + APP_VERSION; });
 
     const STORAGE_KEY = 'pb_scramble_v1';
@@ -1639,6 +1656,8 @@
         status: 'setup', // 'setup' | 'seeding' | 'brackets' | 'final4' | 'completed'
         config: {
           totalMinutes: 120,
+          outBy: '', // clock time the courts must be empty, 'HH:MM'; replaces totalMinutes when set
+          wrapUpMinutes: 5,
           courts: 3,
           changeoverMinutes: 2,
           roundMinutes: 12,
@@ -2436,7 +2455,7 @@
     // ==================== AUTO-OPTIMIZER ====================
     function autoOptimizeSchedule() {
       const n = state.players.length;
-      const totalMin = Number(state.config.totalMinutes) || 120;
+      const totalMin = Math.max(20, Math.round(courtTotalMinutes()) - wrapUp());
       const courts = Number(state.config.courts) || 3;
       const changeover = Number(state.config.changeoverMinutes) || 2;
       const reserveF4 = state.config.reserveFinal4;
@@ -2459,7 +2478,7 @@
       document.getElementById('cfgSeedingRounds').value = state.config.seedingRounds;
       saveState();
       renderSetup();
-      showToast(`Optimized: ${recRoundMin}m games (${ruleLabel()}) for ${totalMin}m total.`);
+      showToast(`Optimized: ${recRoundMin}m games (${ruleLabel()}) for ${totalMin}m of play.`);
     }
 
     // ==================== TIMER FUNCTIONS ====================
@@ -2619,13 +2638,39 @@
     // Regular rounds that fit the booked court time
     function plannedRounds() {
       const c = state.config;
-      const slots = Math.floor(c.totalMinutes / Math.max(1, c.roundMinutes + c.changeoverMinutes));
+      const slots = Math.floor((courtTotalMinutes() - wrapUp()) / Math.max(1, c.roundMinutes + c.changeoverMinutes));
       return Math.max(1, slots - (c.reserveFinal4 ? 1 : 0));
     }
 
-    // Court minutes left on the booking
+    // Minutes at the end kept free of play: winners, packing up, clearing the courts
+    function wrapUp() {
+      return Math.max(5, Number(state.config.wrapUpMinutes) || 5);
+    }
+
+    // When the courts must be empty (ms), if a clock time is set and it's within 8 hours
+    function outByTime() {
+      if (!/^\d\d:\d\d/.test(state.config.outBy || '')) return null;
+      const from = state.startedAt || Date.now();
+      const [h, m] = state.config.outBy.split(':').map(Number);
+      const d = new Date(from);
+      d.setHours(h, m, 0, 0);
+      if (d.getTime() <= from) d.setDate(d.getDate() + 1);
+      return d.getTime() - from <= 480 * 60000 ? d.getTime() : null;
+    }
+
+    // Length of the booking, from the start of play to empty courts
+    function courtTotalMinutes() {
+      const out = outByTime();
+      return out ? (out - (state.startedAt || Date.now())) / 60000 : state.config.totalMinutes;
+    }
+
     function courtMinutesLeft() {
-      return state.config.totalMinutes - (state.startedAt ? (Date.now() - state.startedAt) / 60000 : 0);
+      return courtTotalMinutes() - (state.startedAt ? (Date.now() - state.startedAt) / 60000 : 0);
+    }
+
+    // What's left for games, once wrap-up time is set aside
+    function playMinutesLeft() {
+      return courtMinutesLeft() - wrapUp();
     }
 
     // Game length for the latest round. Only a Final 4 squeezed for time differs from the setting.
@@ -2634,11 +2679,12 @@
       return (latest && latest.minutes) || state.config.roundMinutes;
     }
 
-    // How long a Final 4 started now can be: a full game if it fits, otherwise what the booking allows
-    function finalMinutes(left = courtMinutesLeft()) {
+    // How long a Final 4 started now can be: a full game if it fits, otherwise what the booking allows.
+    // 4 min are left for the last rally and getting the scores in, so wrap-up time stays whole.
+    function finalMinutes(left = playMinutesLeft()) {
       const full = state.config.roundMinutes;
-      if (!state.startedAt || left <= 0) return full;
-      return clamp(Math.floor(left - state.config.changeoverMinutes - 1), Math.min(3, full), full);
+      if (!state.startedAt || left <= -wrapUp()) return full; // past the booking: the director has the courts
+      return clamp(Math.floor(left - state.config.changeoverMinutes - 4), Math.min(3, full), full);
     }
 
     // Minutes a round really takes at this event, start to start. Never less than the plan.
@@ -2676,12 +2722,14 @@
       const n = state.rounds.length;
       const latest = state.rounds[n - 1];
       const planned = plannedRounds();
-      const left = courtMinutesLeft();
+      const left = playMinutesLeft();
+      const courtLeft = courtMinutesLeft();
+      const outAt = clockTime(Date.now() + courtLeft * 60000);
       const current = currentRoundMinutesLeft();
       // Plan with the pace this event really runs at, not the ideal one, so the Final 4 keeps its time
       const slot = roundPace();
       const fullFinal = c.roundMinutes + c.changeoverMinutes;
-      const shortFinal = Math.min(fullFinal, c.changeoverMinutes + 7); // 5 min of play plus 2 to get scores in
+      const shortFinal = Math.min(fullFinal, c.changeoverMinutes + 9); // 5 min of play plus 4 to get scores in
       const afterThis = left - current;
       const fit = Math.max(0, Math.floor((afterThis - (c.reserveFinal4 ? fullFinal : 0)) / slot + 1e-6));
       const finalFits = afterThis >= shortFinal - 1e-6;
@@ -2694,8 +2742,13 @@
       let plan, level = '';
       if (n === 0) {
         plan = `${planned} round${planned === 1 ? '' : 's'} planned${c.reserveFinal4 ? ', then Final 4' : ''}`;
+      } else if (courtLeft <= 0) {
+        plan = 'Court time is up: clear the courts';
+        level = 'late';
+      } else if (latest.phase === 'final4' && latest.matches.every(isGameDone)) {
+        plan = `Crown the champions, then clear the courts by ${outAt}`;
       } else if (left <= 0) {
-        plan = 'Court time is up: finish scores and read out the standings';
+        plan = `Stop play and wrap up: courts empty by ${outAt}`;
         level = 'late';
       } else if (latest.phase === 'final4' || !c.reserveFinal4) {
         if (current > left) {
@@ -2716,7 +2769,7 @@
         plan = `Start the Final 4 now${finalText}`;
         level = 'late';
       }
-      return { planned, fit, current, slot, finalFits, left, plan, level };
+      return { planned, fit, current, slot, finalFits, left, courtLeft, plan, level };
     }
 
     function clockTime(ms) {
@@ -2726,7 +2779,10 @@
     function renderTimeBar() {
       const show = state.status !== 'setup' && state.status !== 'completed' && state.rounds.length > 0;
       document.getElementById('timeBar').classList.toggle('hidden', !show);
-      document.getElementById('timeBarText').textContent = `Court booked for ${state.config.totalMinutes} min${state.startedAt ? `, until ${clockTime(state.startedAt + state.config.totalMinutes * 60000)}` : ''}. Changed?`;
+      const end = Date.now() + courtMinutesLeft() * 60000;
+      document.getElementById('timeBarText').textContent = state.startedAt || outByTime()
+        ? `Last point ${clockTime(end - wrapUp() * 60000)}, courts empty by ${clockTime(end)}. Changed?`
+        : `Court booked for ${state.config.totalMinutes} min, the last ${wrapUp()} to wrap up. Changed?`;
     }
 
     function formatCourtTime(minutes) {
@@ -2780,9 +2836,9 @@
       if (allIn) strip.classList.remove('phase-expired');
 
       // Left: court time
-      const courtEnd = state.startedAt + state.config.totalMinutes * 60000;
-      setText('courtClock', done ? 'Done' : (unknown ? '--:--' : formatCourtTime(o.left)));
-      setText('courtEnds', done || unknown ? '' : (state.startedAt ? `${o.left < 0 ? 'Ended' : 'Ends'} ${clockTime(courtEnd)}` : 'Not started'));
+      const courtEnd = Date.now() + o.courtLeft * 60000;
+      setText('courtClock', done ? 'Done' : (unknown ? '--:--' : formatCourtTime(o.courtLeft)));
+      setText('courtEnds', done || unknown ? '' : (state.startedAt ? `${o.courtLeft < 0 ? 'Ended' : 'Out by'} ${clockTime(courtEnd)}` : 'Not started'));
       strip.classList.remove('level-warn', 'level-late');
       if (o.level && !done && !unknown) strip.classList.add('level-' + o.level);
 
@@ -2858,7 +2914,16 @@
         : '🚀 Start Tournament (Generate Round 1)';
 
       document.getElementById('inputEventTitle').value = state.title;
-      document.getElementById('cfgTotalMinutes').value = state.config.totalMinutes;
+      const byClock = !!outByTime();
+      const totalEl = document.getElementById('cfgTotalMinutes');
+      totalEl.value = Math.round(courtTotalMinutes());
+      totalEl.disabled = byClock;
+      document.querySelectorAll('[data-step="cfgTotalMinutes"]').forEach(b => { b.disabled = byClock; });
+      document.getElementById('cfgOutBy').value = state.config.outBy || '';
+      document.getElementById('cfgWrapUp').value = wrapUp();
+      document.getElementById('outByNote').textContent = byClock
+        ? `Court time is worked out from the clock. Play stops at ${clockTime(outByTime() - wrapUp() * 60000)}, leaving ${wrapUp()} min for winners, packing up and clearing the courts.`
+        : `${state.config.outBy ? 'That time is more than 8 hours away, so Court Time is used for now. ' : ''}The last ${wrapUp()} min are kept for winners, packing up and clearing the courts. Set a clock time if the next group is strict: it stays right even if you start late.`;
       document.getElementById('cfgCourts').value = state.config.courts;
       document.getElementById('cfgChangeover').value = state.config.changeoverMinutes;
       document.getElementById('cfgRoundMinutes').value = state.config.roundMinutes;
@@ -2910,12 +2975,13 @@
       // Schedule & Capacity Estimate Tiles
       const c = state.config;
       const slotMin = Math.max(1, c.roundMinutes + c.changeoverMinutes);
-      const maxSlots = Math.floor(c.totalMinutes / slotMin);
+      const playMin = Math.max(0, Math.round(courtTotalMinutes()) - wrapUp());
+      const maxSlots = Math.floor(playMin / slotMin);
       const regularRounds = Math.max(1, maxSlots - (c.reserveFinal4 ? 1 : 0));
       const usedCourts = Math.min(c.courts, Math.floor(n / 4));
       const byesPerRound = Math.max(0, n - usedCourts * 4);
       const totalTimeUsed = (regularRounds + (c.reserveFinal4 ? 1 : 0)) * slotMin;
-      const cushion = c.totalMinutes - totalTimeUsed;
+      const cushion = playMin - totalTimeUsed;
       const canSplit = c.twoBrackets && n >= 8 && c.seedingRounds > 0;
       const bracketRounds = canSplit ? Math.max(1, regularRounds - c.seedingRounds) : regularRounds;
 
@@ -2932,8 +2998,8 @@
         </div>
         <div class="stat-tile">
           <div class="stat-label">Time Budget</div>
-          <div class="stat-val">${totalTimeUsed}m / ${c.totalMinutes}m</div>
-          <div class="stat-note">${cushion >= 0 ? cushion + 'm cushion for slow moves' : 'Over by ' + Math.abs(cushion) + 'm'}</div>
+          <div class="stat-val">${totalTimeUsed}m / ${playMin}m</div>
+          <div class="stat-note">${cushion >= 0 ? cushion + `m cushion, then ${wrapUp()}m to wrap up` : 'Over by ' + Math.abs(cushion) + 'm'}</div>
         </div>
       `;
     }
@@ -3384,7 +3450,7 @@
       document.getElementById('bracketTrack').innerHTML = html;
 
       document.getElementById('bracketSub').textContent =
-        `${o.planned} round${o.planned === 1 ? '' : 's'}${c.reserveFinal4 ? ' plus a Final 4' : ''} fit in ${c.totalMinutes} min (${c.roundMinutes} min games, ${c.changeoverMinutes} min changeovers). Everyone plays on until the Final 4.`;
+        `${o.planned} round${o.planned === 1 ? '' : 's'}${c.reserveFinal4 ? ' plus a Final 4' : ''} fit in ${Math.round(courtTotalMinutes())} min (${c.roundMinutes} min games, ${c.changeoverMinutes} min changeovers, ${wrapUp()} min to wrap up). Everyone plays on until the Final 4.`;
 
       // Player form, one table per bracket
       const trends = playerTrends();
@@ -3862,6 +3928,7 @@
     // Steppers & Config inputs
     const configMap = {
       cfgTotalMinutes: ['totalMinutes', 30, 480],
+      cfgWrapUp: ['wrapUpMinutes', 5, 30],
       cfgCourts: ['courts', 1, 16],
       cfgChangeover: ['changeoverMinutes', 0, 10],
       cfgRoundMinutes: ['roundMinutes', 5, 30],
@@ -3891,6 +3958,12 @@
         saveState();
         renderAll();
       });
+    });
+
+    document.getElementById('cfgOutBy').addEventListener('change', e => {
+      state.config.outBy = e.target.value;
+      saveState();
+      renderAll();
     });
 
     document.getElementById('cfgGameMode').addEventListener('change', e => {
@@ -4104,7 +4177,13 @@
       if (e.target.closest('[data-undo]')) return undoLast();
       const adj = e.target.closest('[data-time-adj]');
       if (!adj) return;
-      state.config.totalMinutes = clamp(state.config.totalMinutes + Number(adj.dataset.timeAdj), 30, 480);
+      const by = Number(adj.dataset.timeAdj);
+      if (outByTime()) {
+        const t = new Date(outByTime() + by * 60000);
+        state.config.outBy = [t.getHours(), t.getMinutes()].map(x => String(x).padStart(2, '0')).join(':');
+      } else {
+        state.config.totalMinutes = clamp(state.config.totalMinutes + by, 30, 480);
+      }
       saveState();
       renderAll();
     });
@@ -4324,7 +4403,7 @@
         </div>
         <div class="guide-step" style="margin-bottom:0;">
           <strong>7. Two Measured Outcomes: Standings + Final 4</strong>
-          <strong>Outcome #1 (Standings Leaders)</strong> is official as you go. The app learns how long your rounds really take, saves time for the Final 4, and shortens it when you're running late so the event still finishes. When it says so, tap <em>Final 4</em> to put the Top 4 in each bracket (#1+#4 vs #2+#3) into one last championship game for <strong>Outcome #2</strong>. The <em>Bracket</em> tab shows every round up to the Final 4, who would be in it right now, and whether each player's rating is rising or falling. Use the <em>Share</em> tab to paste results straight into WhatsApp/SMS!
+          <strong>Outcome #1 (Standings Leaders)</strong> is official as you go. The app learns how long your rounds really take, saves time for the Final 4, shortens it when you're running late so the event still finishes, and keeps the last 5 minutes or more free so everyone is off the courts on time. Set <em>Courts Empty By</em> if the next group is strict. When it says so, tap <em>Final 4</em> to put the Top 4 in each bracket (#1+#4 vs #2+#3) into one last championship game for <strong>Outcome #2</strong>. The <em>Bracket</em> tab shows every round up to the Final 4, who would be in it right now, and whether each player's rating is rising or falling. Use the <em>Share</em> tab to paste results straight into WhatsApp/SMS!
         </div>
       `;
       openModal('Organizer Playbook — How to Run This Event', body, [
