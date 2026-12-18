@@ -1610,7 +1610,7 @@
     'use strict';
 
     // Semantic version: major.minor.patch (breaking change . new feature . fix)
-    const APP_VERSION = '1.2.1';
+    const APP_VERSION = '1.3.0';
     document.querySelectorAll('[data-app-version]').forEach(el => { el.textContent = 'v' + APP_VERSION; });
 
     const STORAGE_KEY = 'pb_scramble_v1';
@@ -2337,7 +2337,8 @@
         phase,
         locked: false,
         matches,
-        byes
+        byes,
+        at: Date.now()
       });
       state.selectedRoundIndex = state.rounds.length - 1;
       if (roundIdx > 0) startRoundClock();
@@ -2420,14 +2421,16 @@
         phase: 'final4',
         locked: false,
         matches,
-        byes: []
+        byes: [],
+        at: Date.now(),
+        minutes: finalMinutes()
       });
       state.selectedRoundIndex = state.rounds.length - 1;
       startRoundClock();
       saveState();
       switchTab('play');
       renderAll();
-      showToast('Final 4 Championship matchups generated!');
+      showToast(playMinutes() < state.config.roundMinutes ? `Final 4: ${playMinutes()}-minute game so it finishes on time` : 'Final 4 Championship matchups generated!');
     }
 
     // ==================== AUTO-OPTIMIZER ====================
@@ -2527,7 +2530,7 @@
         setTimerLeft(state.config.changeoverMinutes * 60);
       } else {
         timer.phase = 'play';
-        setTimerLeft(state.config.roundMinutes * 60);
+        setTimerLeft(playMinutes() * 60);
       }
       renderTimer();
     }
@@ -2552,7 +2555,7 @@
         pauseTimer();
       } else {
         if (timer.secondsLeft <= 0) {
-          timer.secondsLeft = (timer.phase === 'changeover' ? state.config.changeoverMinutes : state.config.roundMinutes) * 60;
+          timer.secondsLeft = (timer.phase === 'changeover' ? state.config.changeoverMinutes : playMinutes()) * 60;
           timer.warnedOneMin = false;
         }
         startClock();
@@ -2587,7 +2590,7 @@
 
       if (timer.phase === 'changeover' && left() <= 0) {
         timer.phase = 'play';
-        timer.endAt += state.config.roundMinutes * 60000;
+        timer.endAt += playMinutes() * 60000;
         timer.warnedOneMin = false;
         buzz = true;
         showToast('Changeover done — Match Play started!');
@@ -2620,11 +2623,39 @@
       return Math.max(1, slots - (c.reserveFinal4 ? 1 : 0));
     }
 
+    // Court minutes left on the booking
+    function courtMinutesLeft() {
+      return state.config.totalMinutes - (state.startedAt ? (Date.now() - state.startedAt) / 60000 : 0);
+    }
+
+    // Game length for the latest round. Only a Final 4 squeezed for time differs from the setting.
+    function playMinutes() {
+      const latest = state.rounds[state.rounds.length - 1];
+      return (latest && latest.minutes) || state.config.roundMinutes;
+    }
+
+    // How long a Final 4 started now can be: a full game if it fits, otherwise what the booking allows
+    function finalMinutes(left = courtMinutesLeft()) {
+      const full = state.config.roundMinutes;
+      if (!state.startedAt || left <= 0) return full;
+      return clamp(Math.floor(left - state.config.changeoverMinutes - 1), Math.min(3, full), full);
+    }
+
+    // Minutes a round really takes at this event, start to start. Never less than the plan.
+    function roundPace() {
+      const plan = state.config.roundMinutes + state.config.changeoverMinutes;
+      const starts = state.rounds.map((r, i) => (i === 0 && state.startedAt) || r.at);
+      const took = starts.slice(1).map((t, i) => (t - starts[i]) / 60000).filter(m => m > 0).sort((a, b) => a - b);
+      if (!took.length) return plan;
+      const mid = took.length >> 1;
+      return Math.max(plan, took.length % 2 ? took[mid] : (took[mid - 1] + took[mid]) / 2);
+    }
+
     // Minutes the latest round still needs: what's on the clock, or none once every game is finished
     function currentRoundMinutesLeft() {
       const latest = state.rounds[state.rounds.length - 1];
       if (!latest || latest.matches.every(isGameDone)) return 0;
-      return timer.secondsLeft / 60 + (timer.phase === 'changeover' ? state.config.roundMinutes : 0);
+      return timer.secondsLeft / 60 + (timer.phase === 'changeover' ? playMinutes() : 0);
     }
 
     // Real time against the plan. Positive minutes = behind.
@@ -2645,14 +2676,19 @@
       const n = state.rounds.length;
       const latest = state.rounds[n - 1];
       const planned = plannedRounds();
-      const left = c.totalMinutes - (state.startedAt ? (Date.now() - state.startedAt) / 60000 : 0);
+      const left = courtMinutesLeft();
       const current = currentRoundMinutesLeft();
-      const slot = c.roundMinutes + c.changeoverMinutes;
+      // Plan with the pace this event really runs at, not the ideal one, so the Final 4 keeps its time
+      const slot = roundPace();
+      const fullFinal = c.roundMinutes + c.changeoverMinutes;
+      const shortFinal = Math.min(fullFinal, c.changeoverMinutes + 7); // 5 min of play plus 2 to get scores in
       const afterThis = left - current;
-      const fit = Math.max(0, Math.floor((afterThis - (c.reserveFinal4 ? slot : 0)) / slot + 1e-6));
-      const finalFits = afterThis >= slot - 1e-6;
+      const fit = Math.max(0, Math.floor((afterThis - (c.reserveFinal4 ? fullFinal : 0)) / slot + 1e-6));
+      const finalFits = afterThis >= shortFinal - 1e-6;
+      const finalLen = finalMinutes(afterThis);
+      const finalText = finalLen < c.roundMinutes ? ` (${finalLen}-min game)` : '';
       const courtEnd = Date.now() + left * 60000;
-      const finalBy = clockTime(courtEnd - slot * 60000);
+      const finalBy = clockTime(courtEnd - shortFinal * 60000);
       const more = k => `${k} more round${k === 1 ? '' : 's'}`;
 
       let plan, level = '';
@@ -2671,13 +2707,13 @@
         plan = n >= planned ? `Planned rounds done: go to Final 4, or play up to ${fit} extra`
           : `Time for ${more(fit)}, then Final 4`;
       } else if (finalFits) {
-        plan = current > 0 ? `Final 4 is next: start it by ${finalBy}` : `Start the Final 4 now (latest ${finalBy})`;
+        plan = current > 0 ? `Final 4 is next${finalText}` : `Start the Final 4 now${finalText}`;
         level = 'warn';
-      } else if (current > 0 && left > slot) {
-        plan = `End this round by ${finalBy} to fit the Final 4`;
+      } else if (current > 0) {
+        plan = left > shortFinal ? `End this round by ${finalBy} to fit the Final 4` : 'End this round now to fit the Final 4';
         level = 'late';
       } else {
-        plan = 'Not enough time for a full Final 4: standings decide it';
+        plan = `Start the Final 4 now${finalText}`;
         level = 'late';
       }
       return { planned, fit, current, slot, finalFits, left, plan, level };
@@ -2946,6 +2982,7 @@
       // Action Buttons
       const actionEl = document.getElementById('roundActionBtns');
       let actionHtml = '';
+      const finalNext = state.config.reserveFinal4 && allScored && scheduleOutlook().fit < 1;
       const noScoresYet = rnd.matches.every(m => m.scoreA === '' && m.scoreB === '');
       actionHtml += `<button type="button" class="btn btn-outline btn-sm" id="btnCopyRoundWa">📲 WhatsApp Courts</button>`;
       if (isLatest && rnd.phase !== 'final4') {
@@ -2955,9 +2992,9 @@
         if (canSplitNow) {
           actionHtml += `<button type="button" class="btn btn-gold btn-sm" id="btnSplitNowInline">Split Gold/Silver →</button>`;
         } else {
-          actionHtml += `<button type="button" class="btn btn-lime btn-sm" id="btnGenNextRound" ${allScored ? '' : 'disabled'}>${state.rounds.length >= plannedRounds() ? 'Extra Round' : 'Next Round'} →</button>`;
+          actionHtml += `<button type="button" class="btn ${finalNext ? 'btn-outline' : 'btn-lime'} btn-sm" id="btnGenNextRound" ${allScored ? '' : 'disabled'}>${state.rounds.length >= plannedRounds() ? 'Extra Round' : 'Next Round'} →</button>`;
         }
-        actionHtml += `<button type="button" class="btn btn-outline btn-sm" id="btnStartFinal4Inline">🏆 Final 4</button>`;
+        actionHtml += `<button type="button" class="btn ${finalNext ? 'btn-gold' : 'btn-outline'} btn-sm" id="btnStartFinal4Inline">🏆 Final 4</button>`;
       } else if (rnd.phase === 'final4') {
         if (allScored && state.status !== 'completed') {
           actionHtml += `<button type="button" class="btn btn-gold btn-sm" id="btnFinishTournament">🎉 Crown Champions</button>`;
@@ -3341,7 +3378,7 @@
           const pair = { '13v24': [[0, 2], [1, 3]], '12v34': [[0, 1], [2, 3]] }[state.final4Mode] || [[0, 3], [1, 2]];
           return todo(b, `${name} final • if it started now`, pair.map(x => x.map(i => `#${i + 1} ${escapeHtml(top[i].name)}`).join(' &amp; ')));
         }).join('');
-        const sub = regular.length && !o.finalFits ? 'No court time left for it' : startIn(upcoming + 1);
+        const sub = regular.length && o.left <= 0 ? 'Court time is up' : startIn(upcoming + 1);
         html += col('final', 'Final 4', sub, pods);
       }
       document.getElementById('bracketTrack').innerHTML = html;
@@ -3919,7 +3956,7 @@
       timer.warnedOneMin = false;
       if (timer.phase === 'changeover') {
         timer.phase = 'play';
-        timer.secondsLeft = state.config.roundMinutes * 60;
+        timer.secondsLeft = playMinutes() * 60;
       } else {
         timer.phase = 'changeover';
         timer.secondsLeft = Math.max(1, state.config.changeoverMinutes) * 60;
@@ -3929,7 +3966,7 @@
     document.getElementById('btnTimerReset').addEventListener('click', () => {
       pauseTimer();
       timer.warnedOneMin = false;
-      timer.secondsLeft = (timer.phase === 'changeover' ? Math.max(1, state.config.changeoverMinutes) : state.config.roundMinutes) * 60;
+      timer.secondsLeft = (timer.phase === 'changeover' ? Math.max(1, state.config.changeoverMinutes) : playMinutes()) * 60;
       renderTimer();
     });
     document.getElementById('btnTimerSound').addEventListener('click', () => {
@@ -3953,8 +3990,9 @@
       } else if (e.target.id === 'btnReshuffleRound') {
         if (withUndo('re-shuffle', () => {
           const clock = timerSnapshot();
-          state.rounds.pop();
+          const { at } = state.rounds.pop();
           const ok = generateNextRound();
+          if (ok) state.rounds[state.rounds.length - 1].at = at;
           restoreTimer(clock); // new matchups, same round: keep the clock where it was
           return ok;
         })) {
@@ -4286,7 +4324,7 @@
         </div>
         <div class="guide-step" style="margin-bottom:0;">
           <strong>7. Two Measured Outcomes: Standings + Final 4</strong>
-          If court time runs out early, <strong>Outcome #1 (Standings Leaders)</strong> is already official. When time permits, tap <em>Final 4</em> to put the Top 4 in each bracket (#1+#4 vs #2+#3) into one last championship game for <strong>Outcome #2</strong>. The <em>Bracket</em> tab shows every round up to the Final 4, who would be in it right now, and whether each player's rating is rising or falling. Use the <em>Share</em> tab to paste results straight into WhatsApp/SMS!
+          <strong>Outcome #1 (Standings Leaders)</strong> is official as you go. The app learns how long your rounds really take, saves time for the Final 4, and shortens it when you're running late so the event still finishes. When it says so, tap <em>Final 4</em> to put the Top 4 in each bracket (#1+#4 vs #2+#3) into one last championship game for <strong>Outcome #2</strong>. The <em>Bracket</em> tab shows every round up to the Final 4, who would be in it right now, and whether each player's rating is rising or falling. Use the <em>Share</em> tab to paste results straight into WhatsApp/SMS!
         </div>
       `;
       openModal('Organizer Playbook — How to Run This Event', body, [
