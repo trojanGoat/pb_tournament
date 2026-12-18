@@ -1610,7 +1610,7 @@
     'use strict';
 
     // Semantic version: major.minor.patch (breaking change . new feature . fix)
-    const APP_VERSION = '1.2.0';
+    const APP_VERSION = '1.2.1';
     document.querySelectorAll('[data-app-version]').forEach(el => { el.textContent = 'v' + APP_VERSION; });
 
     const STORAGE_KEY = 'pb_scramble_v1';
@@ -2276,19 +2276,34 @@
           let goldCourts = 0;
           let silverCourts = 0;
 
-          if (maxGold + maxSilver <= totalCourts) {
-            goldCourts = maxGold;
-            silverCourts = maxSilver;
-          } else if (totalCourts === 1) {
+          if (totalCourts === 1) {
             // One court for two brackets: whichever has sat out more plays next
             const avgSits = list => list.reduce((n, p) => n + engineData.byeCounts[p.id], 0) / list.length;
             const goldFirst = avgSits(goldPlayers) >= avgSits(silverPlayers);
             goldCourts = goldFirst ? 1 : 0;
             silverCourts = goldFirst ? 0 : 1;
           } else {
-            goldCourts = Math.max(1, Math.round(totalCourts * (goldPlayers.length / Math.max(1, activePlayers.length))));
-            goldCourts = Math.min(goldCourts, maxGold, totalCourts - (maxSilver > 0 ? 1 : 0));
-            silverCourts = Math.min(maxSilver, totalCourts - goldCourts);
+            // Fair courts: play as many people as possible, then pick the split that keeps Gold's and Silver's
+            // average sit-outs closest. Seats on a crossover court go first to the bracket that has sat out more.
+            const avgSits = list => list.reduce((n, p) => n + engineData.byeCounts[p.id], 0) / Math.max(1, list.length);
+            const goldSits = avgSits(goldPlayers), silverSits = avgSits(silverPlayers);
+            let bestScore = -Infinity;
+            for (let g = Math.min(1, maxGold); g <= maxGold; g++) {
+              for (let s = Math.min(1, maxSilver); s <= maxSilver && g + s <= totalCourts; s++) {
+                const goldBench = goldPlayers.length - 4 * g, silverBench = silverPlayers.length - 4 * s;
+                const mixed = state.config.useCrossover ? Math.min(totalCourts - g - s, Math.floor((goldBench + silverBench) / 4)) : 0;
+                const silverSeats = silverSits >= goldSits ? Math.min(silverBench, 4 * mixed) : 4 * mixed - Math.min(goldBench, 4 * mixed);
+                const goldSeats = 4 * mixed - silverSeats;
+                const gap = Math.abs((goldSits + (goldBench - goldSeats) / Math.max(1, goldPlayers.length))
+                  - (silverSits + (silverBench - silverSeats) / Math.max(1, silverPlayers.length)));
+                const score = (g + s + mixed) * 4000 - gap * 100 - mixed;
+                if (score > bestScore) {
+                  bestScore = score;
+                  goldCourts = g;
+                  silverCourts = s;
+                }
+              }
+            }
           }
 
           const gRes = generateMatchesForPool(goldPlayers, goldCourts, 'gold', 1, engineData, roundIdx);
